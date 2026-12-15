@@ -54,3 +54,16 @@ Until a company is registered. The holder changes then.
 ## D9. ClickWing is MIT by decision (2026-12-15)
 
 ReplaceKit's paid products carry no `LICENSE` file. That rule does not apply here: ClickWing is free and open source, so it has one.
+
+## D10. The repository is public, protected, and changes reach `main` from a branch (2026-12-15)
+
+The maintainer made the repository public on 2026-12-15 and switched on:
+
+- private vulnerability reporting, which `SECURITY.md` points to;
+- the dependency graph, Dependabot alerts, Dependabot security updates and malware alerts;
+- secret protection with push protection;
+- a ruleset named `main` on the default branch, active, with an empty bypass list: deletions restricted, force pushes blocked, and the `test` status check (GitHub Actions) required.
+
+Left off for now: CodeQL, AI scanning, Dependabot version updates and automatic dependency submission. Version updates and CodeQL for Rust are to be proposed when the first real dependency arrives.
+
+Because of the required check, a commit is pushed to a short-lived branch first, `test` must pass there, and only then is the same commit pushed to `main` as a fast-forward; the branch is then deleted. `ci.yml` therefore runs on a push to any branch, not only `main`. Dependabot security pull requests are for the maintainer to merge.

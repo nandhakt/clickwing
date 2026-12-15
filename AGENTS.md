@@ -37,10 +37,17 @@ ClickWing 1.0 runs on macOS 26 or later, on Apple silicon only. Intel Macs are n
 - **One milestone at a time, in spec order.** Build it, run its check, commit as `M<n>: <what>`, update the status table below.
 - **A departure from the spec gets a `DECISIONS.md` entry in the same commit.** A change to the tool contract, the gate or the prompt changes the spec first.
 - **Ask the maintainer before** anything that spends money, creates an account or publishes, and for steps that need hands on a Mac (granting a permission, pressing real keys, the clean-Mac runs).
-- **Commit under the maintainer's GitHub noreply address.** Run `git config user.email` before every commit; it must end in `@users.noreply.github.com`. GitHub refuses a push that exposes a private address. Do not rewrite history.
+- **Commit under the maintainer's GitHub noreply address.** Run `git config user.email` before every commit; it must be the maintainer's `@users.noreply.github.com` address, the one on every commit in `git log`. GitHub refuses a push that exposes a private address. Do not rewrite history.
+- **How a commit reaches `main`.** `main` is protected by a ruleset (`DECISIONS.md`, D10):
+  1. Commit on a short-lived branch and push the branch.
+  2. Wait for the `test` check to pass on it.
+  3. Push the same commit to `main` as a fast-forward: `git push origin <branch>:main`.
+  4. Delete the branch, locally and on GitHub.
+
+  Never force-push and never try to get round the ruleset. When a Dependabot security pull request opens, tell the maintainer; do not merge it.
 - **This tree is written to be public.** No home-folder paths, account names, hostnames, email addresses, private links, names of the maintainer's other apps, or details of the maintainer's accounts and plans in any file or commit message. Write "the maintainer"; the name appears only in `LICENSE`, `design/replacekit/LICENSE.md`, `CODEOWNERS`, `README.md` and the spec byline.
 - **The logos and the ClickWing name are not MIT.** `design/replacekit/LICENSE.md` says how they may be used. `design/replacekit/` holds only `DESIGN.md`, `tokens.json`, `LICENSE.md` and `logos/`; it is the maintainer's kit, so report a problem in it and do not edit it.
-- **Nothing public is built** until the maintainer confirms the bundle ID's domain, before M22. The GitHub repository is private; do not change that.
+- **Nothing public is built** until the maintainer confirms the bundle ID's domain, before M22. The repository itself is public; its GitHub settings are in `DECISIONS.md`, D10. Do not change them.
 - **Report what ran.** Paste the result of `make test`; say which checks could not run.
 
 ## Layout
@@ -57,7 +64,7 @@ fixture/FixtureApp/     the test window the driver reads and clicks (minimal; M6
 specs/                  the build spec and its one-page summary
 spike/                  phase 0 throwaway scripts and the signed test app; not shipped
 third_party/            agent-desktop.lock (the pinned driver), its usage guide, NOTICE
-.github/                ci.yml, CODEOWNERS
+.github/                workflows/ci.yml, CODEOWNERS
 ```
 
 ## Commands
@@ -75,11 +82,10 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | Milestone | State |
 | --- | --- |
 | M1, M2 (phase 0) | Done, with both manual checks: see `docs/PHASE0.md`, Manual checks |
-| M3 Repository skeleton, CI, rule files | Done. CI is green on the private GitHub repository `clickwing` |
-| M4 Driver wrapper | Unblocked: check 1 showed one grant to the app is enough, so M4 wraps the driver's CLI. Starts once the maintainer has reviewed the new repository |
+| M3 Repository skeleton, CI, rule files | Done |
+| M4 Driver wrapper | In progress: check 1 showed one grant to the app is enough, so M4 wraps the driver's CLI |
 | M5 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 
-- **A review of the new repository.** M4 starts after it.
 - **The bundle ID's domain**, before M22.

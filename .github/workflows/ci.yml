@@ -1,8 +1,7 @@
 name: ci
 on:
   pull_request:
-  push:
-    branches: [main]
+  push: # every branch: a change reaches main only after "test" passes on its branch (DECISIONS.md, D10)
 
 permissions:
   contents: read
