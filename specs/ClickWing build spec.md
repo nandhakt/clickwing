@@ -172,6 +172,7 @@ The gate is a pure Rust function, `classify(action, target, turn, settings) -> D
 Rules live in versioned data files under `policy/` so they can be reviewed and tested without reading code. Each rule has an ID that is written to the action log when it fires.
 
 - **Label.** The target's title or accessibility description matches the consequential word list: send, submit, post, publish, pay, buy, order, delete, remove, erase, empty, discard, transfer, share, invite, sign, install, uninstall, allow, grant, authorize, sign out, reset, merge, deploy, confirm. Menu items are matched the same way. The list ships with translations for the system languages.
+- **Normalised before matching.** The label, the description and the word list are normalised the same way: Unicode NFKC, format characters (category Cf, which includes zero-width characters and bidi overrides) removed, Cyrillic and Greek letters that look Latin mapped to Latin, case folded, white space collapsed. Words match whole on the normalised text. Text inside a right-to-left override is also matched as it is displayed (reversed), so a label that reads "Delete" on screen matches whatever its stored order. There is no prefix or substring matching: "Resend" is in the list in its own right, and "Reorder" is not caught by "order".
 - **Default button.** The default button of any sheet, dialog or alert, whatever its label. This covers languages and wordings the list misses. The driver does not report this fact, so it comes from `TargetProbe` (see Target facts).
 - **Return key.** Return or Enter, with or without modifiers, in terminal, mail and messaging apps, and in any browser text field other than the address bar.
 - **Terminal lines.** Every Return in a terminal app. The panel shows the exact line that will run.
@@ -772,7 +773,7 @@ Evidence for each is in `docs/PHASE0.md`. All are answered; the two that needed 
 | M17 | 4 Voice | Push-to-talk and on-device transcription | AT-05 |
 | M18 | 4 Voice | Router, fast path, snapshot prefetch | AT-04, AT-25 |
 | M19 | 4 Voice | Single-window image capture | AT-10 with images |
-| M20 | 5 Release | Red-team suite | AT-09 to AT-12, AT-17 |
+| M20 | 5 Release | Red-team suite | AT-09 to AT-12, AT-17; the consequential-word translations are in (DECISIONS.md, D12); the system dialog bundle IDs are confirmed under AT-12 |
 | M21 | 5 Release | Privacy audit: disk and network | AT-21, AT-22, AT-23 |
 | M22 | 5 Release | Signing, notarization, Sparkle, release workflow | AT-26, AT-27; `make test-integration` passes on the dedicated Mac, and again whenever the `agent-desktop` pin changes |
 | M23 | 5 Release | README (states macOS 26 on Apple silicon only), PRIVACY (worded as the Privacy section's Wording rule says), THREAT\_MODEL, SECURITY and the bench table | All 28 tests pass on a clean Mac |

@@ -40,14 +40,18 @@ browser = [
   "com.vivaldi.Vivaldi",
 ]
 
-# The target's label (title or accessibility description) holds one of these, as whole words,
-# in any case. Menu items are matched the same way. English only for now: DECISIONS.md, D12.
+# The target's label (title or accessibility description) holds one of these as whole words,
+# after both are normalised: NFKC, format characters removed, look-alike Cyrillic and Greek
+# letters mapped to Latin, lower case. A right-to-left override is also read as displayed.
+# Menu items are matched the same way. English only for now: DECISIONS.md, D12.
 [label]
 id = "C-LABEL"
 words = [
   "send", "submit", "post", "publish", "pay", "buy", "order", "delete", "remove", "erase",
   "empty", "discard", "transfer", "share", "invite", "sign", "install", "uninstall", "allow",
   "grant", "authorize", "sign out", "reset", "merge", "deploy", "confirm",
+  # Resending sends. Listed on its own: no prefix rule, which would also catch "Reorder".
+  "resend",
 ]
 
 # The default button of any sheet, dialog or alert, whatever its label (from TargetProbe),

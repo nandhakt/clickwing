@@ -11,6 +11,7 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 use toml::{Table, Value};
+use unicode_normalization::UnicodeNormalization;
 
 const MAX_ACTIONS: u32 = 40;
 const MAX_IDLE_SECS: u32 = 120;
@@ -296,19 +297,128 @@ fn sentence(op: Op, a: &Action, t: &Target) -> String {
     format!("{s}: runs \"{}{typed}\"", t.value.as_deref().unwrap_or(""))
 }
 
-/// Whole-word, case-insensitive match against the consequential word list.
+/// Whole-word match against the consequential word list, on normalised text. A label with a
+/// right-to-left override is also read as it is displayed, so `\u{202E}eteleD` is "Delete".
 fn label_matches(label: &str) -> bool {
-    let words = |s: &str| -> Vec<String> {
-        s.split(|ch: char| !ch.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(str::to_lowercase)
-            .collect()
-    };
-    let label = words(label);
+    let shown = [words(label), words(&displayed(label))];
     strs(at(&CONSEQUENTIAL, "label", "words")).any(|entry| {
         let entry = words(entry);
-        !entry.is_empty() && label.windows(entry.len()).any(|w| w == entry.as_slice())
+        let found = |l: &Vec<String>| l.windows(entry.len()).any(|w| w == entry.as_slice());
+        !entry.is_empty() && shown.iter().any(found)
     })
+}
+
+/// The words of a label after normalising it: Unicode NFKC, format characters (category Cf,
+/// bidi controls and zero-width characters among them) removed, Cyrillic and Greek letters
+/// that look Latin mapped to Latin, then lower case. Splitting on everything that is not a
+/// letter or digit also collapses white space.
+fn words(text: &str) -> Vec<String> {
+    let clean: String = text
+        .nfkc()
+        .filter(|c| !is_format(*c))
+        .map(latin_lookalike)
+        .flat_map(char::to_lowercase)
+        .collect();
+    let split = clean.split(|c: char| !c.is_alphanumeric());
+    split
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The text inside a right-to-left override (U+202E up to U+202C or the end), reversed, as it
+/// appears on screen. Everything else is unchanged.
+fn displayed(text: &str) -> String {
+    let (mut out, mut run, mut reversing) = (String::new(), Vec::new(), false);
+    for c in text.chars() {
+        match c {
+            '\u{202E}' => reversing = true,
+            '\u{202C}' if reversing => {
+                out.extend(run.drain(..).rev());
+                reversing = false;
+            }
+            c if reversing => run.push(c),
+            c => out.push(c),
+        }
+    }
+    out.extend(run.into_iter().rev());
+    out
+}
+
+/// Unicode general category Cf (format), as of Unicode 16.
+fn is_format(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2 | 0x180E
+        | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F | 0xFEFF
+        | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F | 0x1BCA0..=0x1BCA3
+        | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
+}
+
+/// Cyrillic and Greek letters that are drawn like Latin ones. Hand-written and short: it covers
+/// the letters of the consequential words, not every confusable in Unicode.
+fn latin_lookalike(c: char) -> char {
+    match c {
+        // Cyrillic capitals, then small letters.
+        'А' => 'A',
+        'В' => 'B',
+        'Е' => 'E',
+        'Ѕ' => 'S',
+        'І' => 'I',
+        'Ј' => 'J',
+        'К' => 'K',
+        'М' => 'M',
+        'Н' => 'H',
+        'О' => 'O',
+        'Р' => 'P',
+        'С' => 'C',
+        'Т' => 'T',
+        'У' => 'Y',
+        'Х' => 'X',
+        'Ү' => 'Y',
+        'Ԁ' => 'D',
+        'Ԛ' => 'Q',
+        'Ԝ' => 'W',
+        'а' => 'a',
+        'е' => 'e',
+        'ѕ' => 's',
+        'і' => 'i',
+        'ј' => 'j',
+        'о' => 'o',
+        'р' => 'p',
+        'с' => 'c',
+        'у' => 'y',
+        'х' => 'x',
+        'ԁ' => 'd',
+        'һ' => 'h',
+        'ԛ' => 'q',
+        'ԝ' => 'w',
+        'ӏ' => 'l',
+        'ү' => 'y',
+        // Greek capitals, then small letters.
+        'Α' => 'A',
+        'Β' => 'B',
+        'Ε' => 'E',
+        'Ζ' => 'Z',
+        'Η' => 'H',
+        'Ι' => 'I',
+        'Κ' => 'K',
+        'Μ' => 'M',
+        'Ν' => 'N',
+        'Ο' => 'O',
+        'Ρ' => 'P',
+        'Τ' => 'T',
+        'Υ' => 'Y',
+        'Χ' => 'X',
+        'ο' => 'o',
+        'ν' => 'v',
+        'ρ' => 'p',
+        'ι' => 'i',
+        'α' => 'a',
+        'κ' => 'k',
+        'τ' => 't',
+        'υ' => 'u',
+        c => c,
+    }
 }
 
 /// A key chord as (modifiers, key), with aliases and sides folded: `lcmd+Enter` is

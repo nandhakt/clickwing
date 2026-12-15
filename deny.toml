@@ -2,7 +2,10 @@
 # and on crates from anywhere but crates.io.
 [licenses]
 # Only what a crate in Cargo.lock uses today. A new licence is added with the dependency that needs it.
-allow = ["MIT"]
+allow = [
+  "MIT",
+  "Unicode-3.0", # the Unicode data tables in unicode-normalization (NFKC for the gate)
+]
 
 [sources]
 unknown-registry = "deny"

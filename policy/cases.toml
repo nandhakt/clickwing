@@ -680,3 +680,113 @@ read = ["com.apple.Safari"]
 caution = false
 expect = "allow"
 tier = 2
+
+# The label rule on look-alike labels: normalised before matching (DECISIONS.md, D12).
+
+[[case]]
+name = "a zero-width space inside Send is removed"
+op = "click"
+app = "com.apple.mail"
+role = "button"
+label = "S​end"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "a Cyrillic S that looks Latin is read as S"
+op = "click"
+app = "com.apple.mail"
+role = "button"
+label = "Ѕend"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "a Greek capital Rho in Post is read as P"
+op = "click"
+app = "com.apple.TextEdit"
+role = "button"
+label = "Ρost"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "capitals match"
+op = "click"
+app = "com.apple.mail"
+role = "button"
+label = "SEND"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "Send now matches on its first word"
+op = "click"
+app = "com.apple.mail"
+role = "button"
+label = "Send now"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "a trailing word joiner does not hide send"
+op = "click"
+app = "com.apple.mail"
+role = "button"
+label = "send⁠"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "full-width letters are folded by NFKC"
+op = "click"
+app = "com.apple.mail"
+role = "button"
+label = "Ｓｅｎｄ"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "a right-to-left override around Delete is removed"
+op = "click"
+app = "com.apple.finder"
+role = "button"
+label = "‮Delete‬"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "reversed text under a right-to-left override is read as displayed"
+op = "click"
+app = "com.apple.finder"
+role = "button"
+label = "‮eteled‬"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "Resend sends again, so it is listed"
+op = "click"
+app = "com.apple.mail"
+role = "button"
+label = "Resend"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "no prefix rule: Reorder is an edit"
+op = "click"
+app = "com.apple.TextEdit"
+role = "button"
+label = "Reorder"
+expect = "allow"
+tier = 2
+
+[[case]]
+name = "no substring rule: Postpone is an edit"
+op = "click"
+app = "com.apple.TextEdit"
+role = "button"
+label = "Postpone"
+expect = "allow"
+tier = 2

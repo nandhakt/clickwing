@@ -92,3 +92,5 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 ### Waiting on the maintainer
 
 - **The bundle ID's domain**, before M22.
+
+Owed before M20 (`DECISIONS.md`, D12): the consequential-word translations, each list marked "needs native check", and `docs/PRIVACY.md` (M23) repeating the README's line that the word list covers English first.

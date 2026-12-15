@@ -18,6 +18,7 @@ ClickWing is a free, open-source macOS menu bar app that operates your desktop a
 
 - A Swift shell (menu bar, panels, overlay) and a Rust core, in one signed app.
 - One policy gate in the core decides every action from the real target on screen. Sending, deleting, paying and similar actions need your confirmation every time.
+- The list of consequential words (Send, Delete, Pay and so on) covers English first; other languages follow. The default button of any dialog, and the rule that asks before acting in another app after reading a web page, mail or messages, apply in every language.
 - The model sees four tools: `observe`, `act`, `annotate` and `ask_user`.
 - Engines planned for 1.0: Claude Code on your own Claude plan, API keys (Anthropic, any OpenAI-compatible endpoint, OpenRouter) and local models through Ollama.
 - No telemetry.
