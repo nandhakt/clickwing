@@ -411,11 +411,18 @@ No shell command ran and no file was written in any run. The full record, and wh
 
 ### API keys and local models
 
-- Two clients in the core: an Anthropic Messages client and an OpenAI-compatible tool-calling client. The second covers OpenAI, OpenRouter, Ollama (`http://localhost:11434/v1`), LM Studio and, if phase 2 confirms it, Gemini's OpenAI-compatible endpoint.
+- Three clients in the core: an Anthropic Messages client, an OpenAI-compatible tool-calling client, and one for Ollama's own API (`http://localhost:11434/api`), because only that one lets a request set the context length. The second covers OpenAI, OpenRouter, LM Studio and, if phase 2 confirms it, Gemini's OpenAI-compatible endpoint.
 - The core runs its own loop: send prompt and tools, pass tool calls to the gate, return results, repeat until the model answers in text or a limit is hit.
 - Keys are read from the Keychain at call time and never written to files, logs or environment variables. No screen, document or message tells the person to put a key in a command.
 - The Anthropic client's default model is `claude-sonnet-5-5` at low effort; the person may pick another, Opus included.
 - The core keeps the model name each reply gives. If a provider answers with another model than the one asked for, the person sees that. ClickWing asks for no fallback model: a refusal is shown as a refusal.
+- **A model never runs with a context too small for the system prompt and the turn, and nothing is ever cut without a word.**
+  - Ollama gets the context length with every request (`options.num_ctx`): 32,768 tokens, or what the person sets in Settings. Each request also tells it to refuse a prompt that is too long instead of dropping the oldest messages. ClickWing does not rely on how the server was started.
+  - Any other local server must report the context its model is running with. LM Studio and llama.cpp do.
+  - An engine whose context is unknown, or under 24,576 tokens, does not start, and the person is told why. This is checked at the start of every turn.
+  - A reply whose prompt token count is lower than the text sent could come to, or lower than the count before it in the same turn, ends the turn as an error. None of its tool calls run.
+  - A conversation that fills the context ends, and the person is told that the next request starts a new one.
+- Ollama's cloud models are refused: with a local engine nothing leaves the Mac.
 - HTTPS only, except loopback for local servers. Images are sent only to models the person has marked as vision-capable.
 
 ### Live mode (1.2)
@@ -676,7 +683,7 @@ While a turn is active a pill reads "ClickWing is working in Mail. Press Escape 
 
 ### Settings
 
-- Engine and model, shortcuts, allowed apps, protected apps, caution rule (on by default), log detail, launch at login, update channel, Clear logs.
+- Engine and model, the context length for Ollama, shortcuts, allowed apps, protected apps, caution rule (on by default), log detail, launch at login, update channel, Clear logs.
 - Security settings (allowed apps, protected apps, caution rule, the Drive switch) are stored with an HMAC whose key is in the Keychain. If the check fails the settings reset to defaults and the person is told. This stops an agent from editing the file through another app.
 - The app itself is fully usable by keyboard and labelled for VoiceOver.
 

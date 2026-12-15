@@ -474,7 +474,10 @@ fn api_config(engine: &str, model: Option<String>) -> Result<ApiConfig, String> 
         ),
         "openai" => (Api::OpenAi, api::OPENAI_URL, need()?),
         "openrouter" => (Api::OpenAi, api::OPENROUTER_URL, need()?),
-        "ollama" => (Api::OpenAi, api::OLLAMA_URL, need()?),
+        "ollama" => {
+            let num_ctx = api::OLLAMA_CONTEXT;
+            (Api::Ollama { num_ctx }, api::OLLAMA_URL, need()?)
+        }
         _ => return Err(format!("unknown engine {engine}")),
     };
     let key = if engine == "ollama" {

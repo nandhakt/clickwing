@@ -4,7 +4,8 @@ use std::net::TcpListener;
 use std::sync::Mutex;
 use std::thread;
 
-/// What the model's server received: headers (lower-cased names) and the body.
+/// What the model's server received: headers (lower-cased names, the path under `path`) and the
+/// body.
 type Seen = Arc<Mutex<Vec<(Vec<(String, String)>, Value)>>>;
 
 /// A model server on loopback that gives these answers in order, one per connection.
@@ -22,6 +23,8 @@ fn server(answers: Vec<(u16, Value)>) -> (String, Seen) {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let (mut headers, mut line) = (Vec::new(), String::new());
             reader.read_line(&mut line).unwrap();
+            let path = line.split(' ').nth(1).unwrap().to_string();
+            headers.push(("path".to_string(), path));
             loop {
                 line.clear();
                 reader.read_line(&mut line).unwrap();
@@ -33,9 +36,10 @@ fn server(answers: Vec<(u16, Value)>) -> (String, Seen) {
             let len = headers.iter().find(|(k, _)| k == "content-length");
             let mut body = vec![0; len.map_or(0, |(_, v)| v.parse().unwrap())];
             reader.read_exact(&mut body).unwrap();
-            log.lock()
-                .unwrap()
-                .push((headers, serde_json::from_slice(&body).unwrap()));
+            log.lock().unwrap().push((
+                headers,
+                serde_json::from_slice(&body).unwrap_or(Value::Null),
+            ));
             let text = answer.to_string();
             let reply = format!(
                 "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
@@ -72,6 +76,40 @@ fn engine(api: Api, url: String, tools: Recorder) -> ApiEngine<Recorder> {
     ApiEngine::new(cfg, tools).unwrap()
 }
 
+/// What `/props` of a llama.cpp server says about its context.
+fn llama_cpp(n_ctx: u64) -> Value {
+    json!({"default_generation_settings": {"n_ctx": n_ctx}})
+}
+
+/// What Ollama's `/api/show` says about a model.
+fn shown(context: u64) -> Value {
+    json!({"capabilities": ["completion", "tools"], "model_info":
+        {"general.architecture": "arch", "arch.context_length": context}})
+}
+
+/// An Ollama reply: the tokens it read and wrote, and a tool call or an answer.
+fn ollama(read: u64, wrote: u64, call: bool) -> (u16, Value) {
+    let mut message = json!({"role": "assistant", "content": "Done.", "thinking": "hm"});
+    if call {
+        message["tool_calls"] = json!([{"id": "c1", "function":
+            {"index": 0, "name": "observe", "arguments": {"app": "Notes"}}}]);
+    }
+    let reply = json!({"model": "local", "message": message, "done_reason": "stop",
+        "prompt_eval_count": read, "eval_count": wrote});
+    (200, reply)
+}
+
+const OLLAMA: Api = Api::Ollama {
+    num_ctx: OLLAMA_CONTEXT,
+};
+
+fn why(r: Result<TurnEnd, EngineError>) -> String {
+    match r {
+        Err(EngineError::Failed(why)) => why,
+        other => panic!("{other:?}"),
+    }
+}
+
 fn header<'a>(h: &'a [(String, String)], name: &str) -> Option<&'a str> {
     h.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
@@ -81,14 +119,14 @@ fn anthropic_turn_runs_tools_through_the_session_and_returns_the_answer() {
     let (url, seen) = server(vec![
         (
             200,
-            json!({"stop_reason": "tool_use", "content": [
+            json!({"stop_reason": "tool_use", "usage": {"input_tokens": 1000}, "content": [
             {"type": "thinking", "thinking": "", "signature": "sig"},
             {"type": "tool_use", "id": "toolu_1", "name": "observe", "input": {"app": "Notes"}}]}),
         ),
         (
             200,
             json!({"model": "claude-other", "stop_reason": "end_turn",
-                "usage": {"input_tokens": 5, "cache_read_input_tokens": 100, "output_tokens": 7},
+                "usage": {"input_tokens": 5, "cache_read_input_tokens": 1000, "output_tokens": 7},
                 "content": [{"type": "text", "text": "Done."}]}),
         ),
     ]);
@@ -101,8 +139,8 @@ fn anthropic_turn_runs_tools_through_the_session_and_returns_the_answer() {
     );
     assert_eq!(end.model, "claude-other", "the model that answered");
     let used = Usage {
-        input: 5,
-        cache_read: 100,
+        input: 1005,
+        cache_read: 1000,
         output: 7,
         ..Usage::default()
     };
@@ -144,14 +182,16 @@ fn openai_compatible_turn_runs_tools_and_bad_arguments_are_invalid() {
         "function": {"name": "act", "arguments": args}})
     };
     let (url, seen) = server(vec![
+        (404, json!({})),
+        (200, llama_cpp(32_768)),
         (
             200,
-            json!({"choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant",
+            json!({"usage": {"prompt_tokens": 1000}, "choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant",
             "content": null, "tool_calls": [call("c1", r#"{"steps":[]}"#), call("c2", "{not json")]}}]}),
         ),
         (
             200,
-            json!({"choices": [{"finish_reason": "stop", "message": {"role": "assistant",
+            json!({"usage": {"prompt_tokens": 1100}, "choices": [{"finish_reason": "stop", "message": {"role": "assistant",
             "content": "All set."}}]}),
         ),
     ]);
@@ -165,7 +205,7 @@ fn openai_compatible_turn_runs_tools_and_bad_arguments_are_invalid() {
         "the unparseable call never reached the session"
     );
 
-    let seen = seen.lock().unwrap();
+    let seen = &seen.lock().unwrap()[2..];
     assert_eq!(header(&seen[0].0, "authorization"), Some("Bearer test-key"));
     assert_eq!(seen[0].1["messages"][0]["role"], "system");
     assert_eq!(seen[0].1["tools"][0]["function"]["name"], "observe");
@@ -186,7 +226,7 @@ fn a_failed_turn_leaves_nothing_half_done_and_shows_the_servers_reason() {
         ),
         (
             200,
-            json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}]}),
+            json!({"stop_reason": "end_turn", "usage": {"input_tokens": 1000}, "content": [{"type": "text", "text": "ok"}]}),
         ),
     ]);
     let mut e = engine(Api::Anthropic, url, Recorder::default());
@@ -261,7 +301,7 @@ fn at24_the_key_is_found_only_in_the_keychain() {
     keys::store(&account, &key).unwrap();
     let (url, seen) = server(vec![(
         200,
-        json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}]}),
+        json!({"stop_reason": "end_turn", "usage": {"input_tokens": 1000}, "content": [{"type": "text", "text": "ok"}]}),
     )]);
     let cfg = ApiConfig {
         api: Api::Anthropic,
@@ -302,19 +342,156 @@ fn a_refusal_or_a_cut_off_reply_is_an_error_and_leaves_no_open_tool_call() {
         ),
         (
             200,
-            json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}]}),
+            json!({"stop_reason": "end_turn", "usage": {"input_tokens": 1000}, "content": [{"type": "text", "text": "ok"}]}),
         ),
     ]);
     let tools = Recorder::default();
     let mut e = engine(Api::Anthropic, url, tools.clone());
-    let why = |r: Result<TurnEnd, EngineError>| match r {
-        Err(EngineError::Failed(why)) => why,
-        other => panic!("{other:?}"),
-    };
     assert_eq!(why(e.send_turn("a")), "m declined the request: not this");
     assert_eq!(why(e.send_turn("b")), format!("m {CUT_OFF}"));
     assert!(tools.0.lock().unwrap().is_empty());
     e.send_turn("c").unwrap();
     let last = &seen.lock().unwrap()[2].1["messages"];
     assert_eq!(last.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn ollama_gets_the_context_length_on_every_request() {
+    let (url, seen) = server(vec![
+        (200, shown(262_144)),
+        ollama(1000, 20, true),
+        ollama(1100, 5, false),
+    ]);
+    let tools = Recorder::default();
+    let mut e = engine(OLLAMA, url, tools.clone());
+    assert_eq!(e.send_turn("read Notes").unwrap().answer, "Done.");
+    assert_eq!(
+        *tools.0.lock().unwrap(),
+        [("observe".into(), json!({"app": "Notes"}))]
+    );
+    assert_eq!((e.usage().input, e.usage().output), (2100, 25));
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(header(&seen[0].0, "path"), Some("/v1/show"));
+    for (h, body) in &seen[1..] {
+        assert_eq!(header(h, "path"), Some("/v1/chat"));
+        assert_eq!(body["options"]["num_ctx"], 32_768);
+        assert_eq!(
+            (&body["truncate"], &body["shift"], &body["stream"]),
+            (&json!(false), &json!(false), &json!(false))
+        );
+    }
+    let msgs = &seen[2].1["messages"];
+    assert_eq!(msgs[2]["thinking"], "hm", "sent back unchanged");
+    assert_eq!(
+        msgs[3],
+        json!({"role": "tool", "tool_call_id": "c1", "tool_name": "observe",
+            "content": r#"{"status":"executed"}"#})
+    );
+}
+
+#[test]
+fn a_local_model_without_a_known_and_large_enough_context_is_refused() {
+    let lm_studio = |n: u64| {
+        json!({"models": [{"key": "local", "max_context_length": 262_144,
+            "loaded_instances": [{"id": "local", "config": {"context_length": n}}]}]})
+    };
+    let mut cloud = shown(262_144);
+    cloud["remote_host"] = json!("https://ollama.com:443");
+    let mut no_tools = shown(262_144);
+    no_tools["capabilities"] = json!(["completion"]);
+    let small = Api::Ollama { num_ctx: 4096 };
+    let missing = json!({"error": "model 'local' not found"});
+    let (none, llama) = ((404, json!({})), |n| (200, llama_cpp(n)));
+    // The answers the server gives, and what the reason must say. Empty: ready.
+    for (api, answers, says) in [
+        (OLLAMA, vec![(200, shown(262_144))], ""),
+        (OLLAMA, vec![(200, shown(8192))], "is 8192 tokens"),
+        (small, vec![(200, shown(262_144))], "is 4096 tokens"),
+        (OLLAMA, vec![(200, cloud)], "not on this Mac"),
+        (OLLAMA, vec![(200, no_tools)], "cannot use tools"),
+        (OLLAMA, vec![(404, missing)], "'local' not found"),
+        (
+            OLLAMA,
+            vec![(200, json!({"capabilities": ["tools"]}))],
+            "does not say",
+        ),
+        (Api::OpenAi, vec![(200, lm_studio(32_768))], ""),
+        (Api::OpenAi, vec![(200, lm_studio(4096))], "is 4096 tokens"),
+        (Api::OpenAi, vec![none.clone(), llama(32_768)], ""),
+        (
+            Api::OpenAi,
+            vec![none.clone(), llama(8192)],
+            "is 8192 tokens",
+        ),
+        (Api::OpenAi, vec![none.clone(), none], "does not say"),
+    ] {
+        // Asked twice: by the status, and again when a turn starts.
+        let (url, seen) = server([answers.clone(), answers.clone()].concat());
+        let mut e = engine(api, url, Recorder::default());
+        match status(&e.cfg) {
+            Status::Ready => assert_eq!(says, ""),
+            Status::Failed(w) => assert!(!says.is_empty() && w.contains(says), "{w}"),
+            other => panic!("{other:?}"),
+        }
+        if !says.is_empty() {
+            assert!(why(e.send_turn("hi")).contains(says));
+            let asked = seen.lock().unwrap().len();
+            assert_eq!(asked, 2 * answers.len(), "no request reached the model");
+        }
+    }
+}
+
+#[test]
+fn a_shortened_prompt_or_a_full_context_ends_the_turn() {
+    let too_long = json!({"error": "request (40000 tokens) exceeds the available context size"});
+    let show = || (200, shown(262_144));
+    let (url, seen) = server(vec![
+        // Far fewer tokens than the text sent.
+        show(),
+        ollama(29, 2, true),
+        // Fewer than the same turn's call before.
+        show(),
+        ollama(5000, 20, true),
+        ollama(4000, 20, true),
+        // A turn that works, then one that fills the context, then a new conversation.
+        show(),
+        ollama(5000, 20, false),
+        show(),
+        ollama(32_000, 768, true),
+        show(),
+        ollama(5000, 20, false),
+        // The server itself says the prompt is too long.
+        show(),
+        (400, too_long),
+        show(),
+        ollama(5000, 20, false),
+    ]);
+    let tools = Recorder::default();
+    let mut e = engine(OLLAMA, url, tools.clone());
+    assert!(why(e.send_turn("a")).contains("did not read the whole request"));
+    assert!(
+        tools.0.lock().unwrap().is_empty(),
+        "its tool call never ran"
+    );
+    assert!(why(e.send_turn("b")).contains("counted 4000 tokens"));
+    e.send_turn("c").unwrap();
+    assert!(why(e.send_turn("d")).contains("no longer fits"));
+    e.send_turn("e").unwrap();
+    assert!(why(e.send_turn("f")).contains("no longer fits"));
+    e.send_turn("g").unwrap();
+    assert_eq!(tools.0.lock().unwrap().len(), 1, "only the first call of b");
+    let seen = seen.lock().unwrap();
+    for i in [10, 14] {
+        let msgs = seen[i].1["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2, "the system prompt and the new request");
+    }
+}
+
+#[test]
+fn a_local_server_that_might_shorten_the_prompt_is_not_sent_one_that_may_not_fit() {
+    let (url, seen) = server(vec![(404, json!({})), (200, llama_cpp(32_768))]);
+    let mut e = engine(Api::OpenAi, url, Recorder::default());
+    assert!(why(e.send_turn(&"word ".repeat(13_000))).contains("no longer fits"));
+    assert_eq!(seen.lock().unwrap().len(), 2, "nothing reached the model");
 }

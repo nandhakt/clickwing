@@ -1,10 +1,14 @@
 //! The API-key and local engines (spec: API keys and local models): an Anthropic Messages
-//! client, and an OpenAI-compatible client for OpenAI, OpenRouter, Ollama and LM Studio.
+//! client, an OpenAI-compatible client for OpenAI, OpenRouter and LM Studio, and Ollama's own
+//! API, the only one that lets a request set the context length.
 //!
 //! The core runs the loop: prompt and tools go out, each tool call goes to the same `Tools`
 //! the bridge serves (so every step passes the gate), results go back, until the model
 //! answers in text. Keys come from the Keychain at each request. HTTPS only, except loopback
 //! for a local server; redirects are not followed.
+//!
+//! No request is ever shortened to fit: a local model whose context is unknown or too small is
+//! refused, and a reply that did not read the whole request ends the turn as an error.
 
 use super::{Engine, EngineError, PROMPT, Status, TurnEnd, keys};
 use crate::bridge_server::Tools;
@@ -17,7 +21,7 @@ use std::time::Duration;
 pub const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1";
 pub const OPENAI_URL: &str = "https://api.openai.com/v1";
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
-pub const OLLAMA_URL: &str = "http://localhost:11434/v1";
+pub const OLLAMA_URL: &str = "http://localhost:11434/api";
 /// The Anthropic engine's model until the person picks another: speed and cost (D21).
 pub const ANTHROPIC_MODEL: &str = "claude-sonnet-5-5";
 /// The Messages API version this client is written against: no sampling fields.
@@ -25,6 +29,12 @@ const ANTHROPIC_VERSION: &str = "2026-10-21";
 // ponytail: a fixed bound on model calls in one turn; the per-turn limits are M11's.
 const MAX_ROUNDS: usize = 50;
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// A model on this Mac reads and writes far more slowly than a hosted one.
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
+/// The context asked of Ollama until the person sets another.
+pub const OLLAMA_CONTEXT: u32 = 32_768;
+/// The smallest context a local model may run with: the longest AT-03 task held 22,400 tokens.
+const MIN_CONTEXT: u64 = 24_576;
 
 static TOOL_SCHEMAS: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../schema/tools.json")).expect("schema/tools.json")
@@ -34,6 +44,10 @@ static TOOL_SCHEMAS: LazyLock<Value> = LazyLock::new(|| {
 pub enum Api {
     Anthropic,
     OpenAi,
+    /// Ollama's own `/api/chat`, with the context length sent on every request.
+    Ollama {
+        num_ctx: u32,
+    },
 }
 
 /// Where a request's key comes from.
@@ -51,24 +65,84 @@ pub enum Key {
 #[derive(Debug, Clone)]
 pub struct ApiConfig {
     pub api: Api,
-    /// Up to and including the version path: `ANTHROPIC_URL`, `OLLAMA_URL` and the like.
+    /// All but the last part of the path: `ANTHROPIC_URL`, `OLLAMA_URL` and the like.
     pub base_url: String,
     pub model: String,
     pub key: Key,
 }
 
-/// Whether the engine can run: a key saved, or a local server answering.
+/// Whether the engine can run: a key saved, and a local model with room for a turn.
 pub fn status(cfg: &ApiConfig) -> Status {
     if !allowed_url(&cfg.base_url) {
         return Status::Failed("only HTTPS, or a server on this Mac".into());
     }
-    match &cfg.key {
-        Key::Keychain(account) if keys::read(account).is_none() => Status::NotSignedIn,
-        Key::None => match agent().get(format!("{}/models", cfg.base_url)).call() {
-            Ok(r) if r.status().is_success() => Status::Ready,
-            _ => Status::NotInstalled,
-        },
-        _ => Status::Ready,
+    if matches!(&cfg.key, Key::Keychain(account) if keys::read(account).is_none()) {
+        return Status::NotSignedIn;
+    }
+    context(cfg).err().unwrap_or(Status::Ready)
+}
+
+/// The context a local model runs with, or why it may not run. None for a hosted model: its
+/// server refuses a request that is too long.
+fn context(cfg: &ApiConfig) -> Result<Option<u64>, Status> {
+    let fail = |why: String| Err(Status::Failed(format!("{}: {why}", cfg.model)));
+    let agent = agent(Duration::from_secs(5));
+    let ask = |url: String, body| {
+        request(&agent, cfg, &url, body).map_err(|e| match e {
+            Unsent::NoKey => Status::NotSignedIn,
+            Unsent::Http(_) => Status::NotInstalled,
+        })
+    };
+    let size = match cfg.api {
+        Api::Ollama { num_ctx } => {
+            let url = format!("{}/show", cfg.base_url);
+            let (code, m) = ask(url, Some(json!({"model": cfg.model})))?;
+            if code != 200 {
+                return fail(format!("Ollama answered {code}: {}", reason(&m)));
+            }
+            if m["remote_host"].is_string() || m["remote_model"].is_string() {
+                return fail("it runs on Ollama's servers, not on this Mac".into());
+            }
+            let tools = m["capabilities"].as_array().into_iter().flatten();
+            if !tools.into_iter().any(|c| c == "tools") {
+                return fail("it cannot use tools".into());
+            }
+            // Ollama quietly lowers a larger request to the model's own limit.
+            let arch = m["model_info"]["general.architecture"].as_str();
+            let key = format!("{}.context_length", arch.unwrap_or(""));
+            m["model_info"][key].as_u64().map(|n| n.min(num_ctx.into()))
+        }
+        Api::OpenAi if is_local(&cfg.base_url) => {
+            let root = cfg.base_url.trim_end_matches('/').trim_end_matches("/v1");
+            // LM Studio names the context each loaded copy has; llama.cpp the one it runs with.
+            let (_, lm) = ask(format!("{root}/api/v1/models"), None)?;
+            let models = lm["models"].as_array().into_iter().flatten();
+            let copies = models.flat_map(|m| {
+                let all = m["loaded_instances"].as_array().into_iter().flatten();
+                all.filter(|i| m["key"] == *cfg.model || i["id"] == *cfg.model)
+            });
+            match copies
+                .map(|i| i["config"]["context_length"].as_u64().unwrap_or(0))
+                .min()
+            {
+                Some(n) => Some(n),
+                None => {
+                    ask(format!("{root}/props"), None)?.1["default_generation_settings"]["n_ctx"]
+                        .as_u64()
+                }
+            }
+        }
+        _ => return Ok(None),
+    };
+    match size {
+        Some(n) if n >= MIN_CONTEXT => Ok(Some(n)),
+        Some(n) => fail(format!(
+            "its context is {n} tokens, and ClickWing needs {MIN_CONTEXT} or more"
+        )),
+        None => fail(format!(
+            "its server does not say how much context it has; ClickWing needs {MIN_CONTEXT} \
+             tokens or more. Load the model with that much first"
+        )),
     }
 }
 
@@ -90,6 +164,10 @@ pub struct ApiEngine<T: Tools> {
     agent: ureq::Agent,
     stop: Arc<AtomicBool>,
     usage: Usage,
+    /// A local model's context, read again at the start of each turn.
+    context: Option<u64>,
+    /// How much of `history` the last reply covers, and the tokens it came to.
+    read: (usize, u64),
 }
 
 impl<T: Tools> ApiEngine<T> {
@@ -99,13 +177,16 @@ impl<T: Tools> ApiEngine<T> {
                 "only HTTPS, or a server on this Mac".into(),
             ));
         }
+        let local = is_local(&cfg.base_url);
         Ok(ApiEngine {
+            agent: agent(if local { LOCAL_TIMEOUT } else { TIMEOUT }),
             cfg,
             tools,
             history: Vec::new(),
-            agent: agent(),
             stop: Arc::new(AtomicBool::new(false)),
             usage: Usage::default(),
+            context: None,
+            read: (0, 0),
         })
     }
 
@@ -121,27 +202,55 @@ impl<T: Tools> ApiEngine<T> {
     }
 
     fn turn(&mut self, end: &mut TurnEnd) -> Result<(), EngineError> {
+        self.context = context(&self.cfg).map_err(|s| match s {
+            Status::Failed(why) => EngineError::Failed(why),
+            Status::NotSignedIn => EngineError::Failed(NO_KEY.into()),
+            _ => EngineError::Failed("the model's server is not running".into()),
+        })?;
+        let mut last_prompt = 0;
         for _ in 0..MAX_ROUNDS {
             if self.stop.load(Ordering::SeqCst) {
                 end.answer = "Stopped.".into();
                 end.is_error = true;
                 return Ok(());
             }
+            if self.may_not_fit() {
+                return Err(self.full());
+            }
             let reply = self.post()?;
-            self.count(&reply["usage"]);
+            let (prompt, output) = self.count(&reply);
+            if self.context.is_some_and(|c| prompt + output >= c) {
+                return Err(self.full());
+            }
             end.model = reply["model"].as_str().unwrap_or(&self.cfg.model).into();
+            let choice = &reply["choices"][0];
             let (text, calls, cut) = match self.cfg.api {
                 Api::Anthropic => read_anthropic(&reply),
-                Api::OpenAi => read_openai(&reply),
+                Api::OpenAi => read_openai(&choice["message"], &choice["finish_reason"]),
+                Api::Ollama { .. } => read_openai(&reply["message"], &reply["done_reason"]),
             };
             if let Some(why) = cut {
                 return Err(EngineError::Failed(format!("{} {why}", end.model)));
             }
+            // Within a turn the prompt only grows, and no text averages 8 characters a token.
+            // ponytail: misses a cut that leaves more than both floors; Ollama and llama.cpp
+            // refuse a long prompt themselves, and `may_not_fit` covers other local servers.
+            let chars = |s: &str| s.chars().count();
+            let sent = chars(PROMPT) + self.history.iter().map(|m| size(m, chars)).sum::<usize>();
+            if prompt < last_prompt.max(sent as u64 / 8) {
+                return Err(EngineError::Failed(format!(
+                    "{} did not read the whole request: its server counted {prompt} tokens",
+                    end.model
+                )));
+            }
+            last_prompt = prompt;
             self.history.push(match self.cfg.api {
-                // Sent back unchanged: thinking blocks must round-trip as they came.
+                // Sent back unchanged: thinking must round-trip as it came.
                 Api::Anthropic => json!({"role": "assistant", "content": reply["content"]}),
-                Api::OpenAi => reply["choices"][0]["message"].clone(),
+                Api::OpenAi => choice["message"].clone(),
+                Api::Ollama { .. } => reply["message"].clone(),
             });
+            self.read = (self.history.len(), prompt + output);
             if calls.is_empty() {
                 end.answer = text;
                 return Ok(());
@@ -153,53 +262,85 @@ impl<T: Tools> ApiEngine<T> {
                     Some(args) => self.tools.call(&name, &args),
                     None => json!({"status": "invalid", "error": "arguments are not JSON"}),
                 };
-                results.push((id, result.to_string()));
+                results.push((id, name, result.to_string()));
             }
             match self.cfg.api {
                 // All results in one user message.
                 Api::Anthropic => self.history.push(json!({"role": "user", "content":
-                    results.iter().map(|(id, r)| json!({"type": "tool_result",
+                    results.iter().map(|(id, _, r)| json!({"type": "tool_result",
                         "tool_use_id": id, "content": r})).collect::<Vec<_>>()})),
                 Api::OpenAi => self.history.extend(
-                    results
-                        .iter()
-                        .map(|(id, r)| json!({"role": "tool", "tool_call_id": id, "content": r})),
+                    results.iter().map(
+                        |(id, _, r)| json!({"role": "tool", "tool_call_id": id, "content": r}),
+                    ),
                 ),
+                Api::Ollama { .. } => self.history.extend(results.iter().map(|(id, name, r)| {
+                    json!({"role": "tool", "tool_call_id": id, "tool_name": name, "content": r})
+                })),
             }
         }
         Err(EngineError::Failed("the model did not finish".into()))
     }
 
-    fn count(&mut self, u: &Value) {
-        let n = |v: &Value| v.as_u64().unwrap_or(0);
-        let used = &mut self.usage;
-        match self.cfg.api {
-            Api::Anthropic => {
-                used.input += n(&u["input_tokens"]);
-                used.cache_write += n(&u["cache_creation_input_tokens"]);
-                used.cache_read += n(&u["cache_read_input_tokens"]);
-                used.output += n(&u["output_tokens"]);
-            }
-            // Here the prompt count includes what came from the cache.
-            Api::OpenAi => {
-                let cached = n(&u["prompt_tokens_details"]["cached_tokens"]);
-                used.input += n(&u["prompt_tokens"]).saturating_sub(cached);
-                used.cache_read += cached;
-                used.output += n(&u["completion_tokens"]);
-            }
+    /// Whether a local server other than Ollama could have to shorten the next request. Some do
+    /// it without a word, so this errs towards no: 2 bytes a token for what it has not counted.
+    fn may_not_fit(&self) -> bool {
+        let (Some(context), Api::OpenAi) = (self.context, self.cfg.api) else {
+            return false;
+        };
+        let (from, known) = self.read;
+        let mut new: usize = self.history[from..].iter().map(|m| size(m, str::len)).sum();
+        if from == 0 {
+            new += PROMPT.len() + TOOL_SCHEMAS.to_string().len();
         }
+        known + new as u64 / 2 >= context
     }
 
-    /// One model call. The key is read now and dropped with the request.
-    fn post(&self) -> Result<Value, EngineError> {
-        let key = match &self.cfg.key {
-            Key::None => None,
-            Key::Keychain(account) => Some(keys::read(account).ok_or_else(|| {
-                EngineError::Failed("no API key is saved for this engine".into())
-            })?),
-            #[cfg(test)]
-            Key::Plain(k) => Some(k.clone()),
+    /// The conversation filled the model's context. It ends here, and the person is told so:
+    /// kept, it would fail every later turn; shortened, the model would miss part of it.
+    fn full(&mut self) -> EngineError {
+        self.history.clear();
+        EngineError::Failed(format!(
+            "this conversation no longer fits in {}'s context of {} tokens, so it has ended. \
+             The next request starts a new one",
+            self.cfg.model,
+            self.context.unwrap_or(0)
+        ))
+    }
+
+    /// Adds up a reply's tokens and returns its own: the whole prompt, cached part included,
+    /// and the output.
+    fn count(&mut self, reply: &Value) -> (u64, u64) {
+        let (n, u) = (|v: &Value| v.as_u64().unwrap_or(0), &reply["usage"]);
+        let (write, read, prompt, output) = match self.cfg.api {
+            Api::Anthropic => {
+                let write = n(&u["cache_creation_input_tokens"]);
+                let read = n(&u["cache_read_input_tokens"]);
+                let prompt = n(&u["input_tokens"]) + write + read;
+                (write, read, prompt, n(&u["output_tokens"]))
+            }
+            Api::OpenAi => (
+                0,
+                n(&u["prompt_tokens_details"]["cached_tokens"]),
+                n(&u["prompt_tokens"]),
+                n(&u["completion_tokens"]),
+            ),
+            Api::Ollama { .. } => (
+                0,
+                n(&reply["prompt_eval_cached_count"]),
+                n(&reply["prompt_eval_count"]),
+                n(&reply["eval_count"]),
+            ),
         };
+        self.usage.input += prompt.saturating_sub(write + read);
+        self.usage.cache_write += write;
+        self.usage.cache_read += read;
+        self.usage.output += output;
+        (prompt, output)
+    }
+
+    /// One model call.
+    fn post(&mut self) -> Result<Value, EngineError> {
         let tools = TOOL_SCHEMAS.as_array().expect("a list of tools");
         let (path, body) = match self.cfg.api {
             Api::Anthropic => {
@@ -221,7 +362,7 @@ impl<T: Tools> ApiEngine<T> {
                 });
                 ("messages", body)
             }
-            Api::OpenAi => {
+            Api::OpenAi | Api::Ollama { .. } => {
                 let tools: Vec<Value> = tools
                     .iter()
                     .map(|t| {
@@ -232,48 +373,106 @@ impl<T: Tools> ApiEngine<T> {
                     .collect();
                 let mut messages = vec![json!({"role": "system", "content": PROMPT})];
                 messages.extend(self.history.iter().cloned());
-                let body = json!({"model": self.cfg.model, "messages": messages,
+                let mut body = json!({"model": self.cfg.model, "messages": messages,
                     "tools": tools});
-                ("chat/completions", body)
+                if let Api::Ollama { num_ctx } = self.cfg.api {
+                    body["stream"] = json!(false);
+                    body["options"] = json!({"num_ctx": num_ctx});
+                    // Left out, Ollama drops the oldest messages and answers as if all was well.
+                    body["truncate"] = json!(false);
+                    body["shift"] = json!(false);
+                    ("chat", body)
+                } else {
+                    if self.cfg.base_url == OPENROUTER_URL {
+                        // On by default for small contexts: it cuts the middle of the prompt.
+                        body["plugins"] = json!([{"id": "context-compression", "enabled": false}]);
+                    }
+                    ("chat/completions", body)
+                }
             }
         };
-        let mut req = self
-            .agent
-            .post(format!("{}/{path}", self.cfg.base_url))
-            .header("content-type", "application/json");
-        req = match (self.cfg.api, key) {
-            (Api::Anthropic, Some(k)) => req.header("x-api-key", k),
-            (Api::OpenAi, Some(k)) => req.header("authorization", format!("Bearer {k}")),
-            (_, None) => req,
-        };
-        if self.cfg.api == Api::Anthropic {
-            req = req.header("anthropic-version", ANTHROPIC_VERSION);
-        }
-        let failed =
-            |e: ureq::Error| EngineError::Failed(format!("could not reach the model: {e}"));
-        let mut res = req.send(body.to_string()).map_err(failed)?;
-        let code = res.status();
-        let text = res.body_mut().read_to_string().map_err(failed)?;
-        let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        if !code.is_success() {
+        let url = format!("{}/{path}", self.cfg.base_url);
+        let (code, reply) = request(&self.agent, &self.cfg, &url, Some(body)).map_err(|e| {
+            EngineError::Failed(match e {
+                Unsent::NoKey => NO_KEY.into(),
+                Unsent::Http(e) => format!("could not reach the model: {e}"),
+            })
+        })?;
+        match (code, reason(&reply)) {
+            (200..=299, _) => Ok(reply),
+            (400, why) if self.context.is_some() && why.contains("context") => Err(self.full()),
             // Limits are the person's: shown as they arrive, never retried.
-            let why = reply["error"]["message"].as_str().unwrap_or("no message");
-            return Err(EngineError::Failed(format!(
-                "the model's server answered {}: {why}",
-                code.as_u16()
-            )));
+            (_, why) => Err(EngineError::Failed(format!(
+                "the model's server answered {code}: {why}"
+            ))),
         }
-        Ok(reply)
+    }
+}
+
+const NO_KEY: &str = "no API key is saved for this engine";
+
+/// Why a request got no answer at all.
+enum Unsent {
+    NoKey,
+    Http(ureq::Error),
+}
+
+/// One request, a POST when it has a body. The key is read now and dropped with the request.
+fn request(
+    agent: &ureq::Agent,
+    cfg: &ApiConfig,
+    url: &str,
+    body: Option<Value>,
+) -> Result<(u16, Value), Unsent> {
+    let key = match &cfg.key {
+        Key::None => None,
+        Key::Keychain(account) => Some(keys::read(account).ok_or(Unsent::NoKey)?),
+        #[cfg(test)]
+        Key::Plain(k) => Some(k.clone()),
+    };
+    let mut req = ureq::http::Request::builder()
+        .method(if body.is_some() { "POST" } else { "GET" })
+        .uri(url)
+        .header("content-type", "application/json");
+    if cfg.api == Api::Anthropic {
+        req = req.header("anthropic-version", ANTHROPIC_VERSION);
+    }
+    req = match (cfg.api, key) {
+        (Api::Anthropic, Some(k)) => req.header("x-api-key", k),
+        (_, Some(k)) => req.header("authorization", format!("Bearer {k}")),
+        (_, None) => req,
+    };
+    let body = body.map_or(String::new(), |b| b.to_string());
+    let req = req.body(body).map_err(|e| Unsent::Http(e.into()))?;
+    let mut res = agent.run(req).map_err(Unsent::Http)?;
+    let text = res.body_mut().read_to_string().map_err(Unsent::Http)?;
+    let reply = serde_json::from_str(&text).unwrap_or(Value::Null);
+    Ok((res.status().as_u16(), reply))
+}
+
+/// The server's own words for an error: Ollama sends text, the others an object.
+fn reason(reply: &Value) -> &str {
+    let e = &reply["error"];
+    e.as_str().or(e["message"].as_str()).unwrap_or("no message")
+}
+
+/// The text a message carries to the model, by `f`. Thinking and tool calls are left out.
+fn size(v: &Value, f: fn(&str) -> usize) -> usize {
+    match v {
+        Value::String(s) => f(s),
+        Value::Array(a) => a.iter().map(|v| size(v, f)).sum(),
+        Value::Object(_) => size(&v["content"], f) + size(&v["text"], f),
+        _ => 0,
     }
 }
 
 impl<T: Tools> Engine for ApiEngine<T> {
     fn send_turn(&mut self, text: &str) -> Result<TurnEnd, EngineError> {
         self.stop.store(false, Ordering::SeqCst);
-        let start = self.history.len();
+        let (start, read) = (self.history.len(), self.read);
         self.history.push(match self.cfg.api {
             Api::Anthropic => json!({"role": "user", "content": [{"type": "text", "text": text}]}),
-            Api::OpenAi => json!({"role": "user", "content": text}),
+            _ => json!({"role": "user", "content": text}),
         });
         let mut end = TurnEnd::default();
         match self.turn(&mut end) {
@@ -281,6 +480,11 @@ impl<T: Tools> Engine for ApiEngine<T> {
             Err(e) => {
                 // A turn that failed half-way leaves no unanswered tool call behind.
                 self.history.truncate(start);
+                self.read = if self.history.is_empty() {
+                    (0, 0)
+                } else {
+                    read
+                };
                 Err(e)
             }
         }
@@ -324,21 +528,24 @@ fn read_anthropic(reply: &Value) -> Reply {
     (text, calls, cut)
 }
 
-fn read_openai(reply: &Value) -> Reply {
-    let message = &reply["choices"][0]["message"];
+fn read_openai(message: &Value, finish: &Value) -> Reply {
     let calls = message["tool_calls"].as_array().into_iter().flatten();
     let calls = calls
         .map(|c| {
-            let args = c["function"]["arguments"].as_str().unwrap_or("");
+            let args = match &c["function"]["arguments"] {
+                Value::String(s) => serde_json::from_str(s).ok(),
+                // Ollama sends them parsed.
+                v => v.is_object().then(|| v.clone()),
+            };
             (
                 c["id"].as_str().unwrap_or("").to_string(),
                 c["function"]["name"].as_str().unwrap_or("").to_string(),
-                serde_json::from_str(args).ok(),
+                args,
             )
         })
         .collect();
     let text = message["content"].as_str().unwrap_or("").to_string();
-    let cut = match reply["choices"][0]["finish_reason"].as_str() {
+    let cut = match finish.as_str() {
         Some("content_filter") => Some("declined the request".into()),
         Some("length") => Some(CUT_OFF.into()),
         _ if message.is_null() => Some("sent no answer".into()),
@@ -349,12 +556,11 @@ fn read_openai(reply: &Value) -> Reply {
 
 /// HTTPS anywhere; plain HTTP only to this Mac.
 fn allowed_url(url: &str) -> bool {
-    if url.starts_with("https://") {
-        return true;
-    }
-    let Some(rest) = url.strip_prefix("http://") else {
-        return false;
-    };
+    url.starts_with("https://") || (url.starts_with("http://") && is_local(url))
+}
+
+fn is_local(url: &str) -> bool {
+    let rest = url.split_once("://").map_or("", |(_, rest)| rest);
     let host = rest.split('/').next().unwrap_or("");
     let host = match host.rsplit_once(':') {
         Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
@@ -365,7 +571,7 @@ fn allowed_url(url: &str) -> bool {
 
 /// macOS's own TLS and trust store, no redirects, and error statuses read as answers. Other
 /// platforms (CI's Linux) get no TLS at all: only loopback works there.
-fn agent() -> ureq::Agent {
+fn agent(timeout: Duration) -> ureq::Agent {
     let config = ureq::Agent::config_builder();
     #[cfg(target_os = "macos")]
     let config = {
@@ -380,7 +586,7 @@ fn agent() -> ureq::Agent {
     config
         .max_redirects(0)
         .http_status_as_error(false)
-        .timeout_global(Some(TIMEOUT))
+        .timeout_global(Some(timeout))
         .build()
         .new_agent()
 }
