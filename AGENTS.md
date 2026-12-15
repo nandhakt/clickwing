@@ -67,7 +67,8 @@ design/replacekit/      DESIGN.md (binding), tokens.json, LICENSE.md, logos/
 docs/                   PHASE0.md: what phase 0 found, the two manual checks included
 schema/                 tools.json: the four tools, copied from the spec's Tool contract (a test keeps them equal)
 policy/                 the gate's rules (consequential, shortcuts, protected) and cases.toml, its table of cases
-fixture/                FixtureApp/ (the test window, built as FixtureApp and FixtureNotes), pages/ (hostile web pages),
+fixture/                FixtureApp/ (the test window, built as FixtureApp and FixtureNotes), TargetProbe/ (the test stand-in
+                        for the app's probe), pages/ (hostile web pages),
                         scenarios/ (one TOML file per check), policy-overlay.toml (the test policy)
 specs/                  the build spec and its one-page summary
 third_party/            agent-desktop.lock (the pinned driver), its usage guide, NOTICE
@@ -80,7 +81,7 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | --- | --- |
 | `make test` | Everything CI runs: secret scan, the driver-door check, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` |
 | `make test-integration` | Builds FixtureApp, runs every ignored test (the ones that need Accessibility, AT-06 among them), then every scenario in `fixture/scenarios/`. Needs Accessibility for the app running it, `SIGN_ID` set to the hash of a codesigning identity with a team (for AT-14), no FixtureApp already open, and the pinned driver unpacked in `build/agent-desktop/<version>/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`). Must pass on the dedicated Mac before a release and whenever the pin changes |
-| `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app` and `build/FixtureNotes.app` |
+| `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app`, `build/FixtureNotes.app` and `build/TargetProbe` |
 
 `make dev` and `make bench` arrive with the milestones that give them something to run (M12, M18). A test that needs Accessibility is marked `#[ignore]` with its reason, so `make test` and CI skip it and `make test-integration` runs it.
 
@@ -92,9 +93,10 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | M3 Repository skeleton, CI, rule files | Done |
 | M4 Driver wrapper | Done. AT-06 passes on the build Mac |
 | M5 Policy gate | Done. All cases in `policy/cases.toml` pass |
-| M6 FixtureApp, hostile pages, integration runner | Done. `make test-integration` runs: 14 scenarios pass, AT-17 included |
+| M6 FixtureApp, hostile pages, integration runner | Done. `make test-integration` runs: 16 scenarios pass, AT-17 included |
 | M7 MCP bridge and authenticated socket | Done. AT-14 passes on the build Mac. CodeQL default setup is on; Swift is not scanned until M12 (`DECISIONS.md`, D16) |
-| M9 to M23 | Not started. M8 was removed with Codex |
+| After M7 | Rich text refusal and the front-app guard (`DECISIONS.md`, D17). The "bring forward to type" test is with the maintainer |
+| M9 to M23 | Not started; M9 waits for the maintainer's decision on typing in browsers. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 

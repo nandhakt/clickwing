@@ -1,0 +1,22 @@
+# CLICKWING_TEST_ONLY. Background mode: no step may leave another app in front. The runner
+# fails any step after which the front app changed. Here FixtureApp takes the front while
+# Save is clicked (staged by the scripted shell: macOS 26 will not let the fixture activate
+# itself); the core gives the front back and returns the step with the note focus_moved.
+page = "richtext"
+ready = "Input events: 0"
+has = ["Last: Save. Count: 1"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "focus"
+label = "Subject"
+expect = "executed"
+
+[[step]]
+op = "click"
+label = "Save"
+steal_front = true
+expect = "executed"
+note = "focus_moved"

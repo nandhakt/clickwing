@@ -44,6 +44,8 @@ pub struct Facts {
     pub focused: bool,
     /// A field's text, as the driver reports it. Never present for a secure field.
     pub value: Option<String>,
+    /// Inside a web area: page content, not the app's own controls.
+    pub in_web: bool,
 }
 
 impl Facts {
@@ -390,11 +392,18 @@ impl Driver {
         let bundle_id = find_app(&apps, app)
             .next()
             .and_then(|a| a["bundle_id"].as_str());
-        let ts = SystemTime::now()
+        self.log(json!({ "event": "slow_snapshot", "bundle_id": bundle_id,
+                         "nodes": nodes, "ms": ms as u64 }));
+    }
+
+    /// One line in the private log, with the time added. Bundle IDs, counts and timings only,
+    /// never screen content. A failed write never fails the step.
+    // ponytail: shares the latency log until the action log exists; move focus_moved there then.
+    pub(crate) fn log(&self, mut line: Value) {
+        line["ts"] = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let line = json!({ "ts": ts, "event": "slow_snapshot", "bundle_id": bundle_id,
-                           "nodes": nodes, "ms": ms as u64 });
+            .map_or(0, |d| d.as_secs())
+            .into();
         let _ = append_private(&self.latency_log, &line.to_string());
     }
 }
@@ -476,7 +485,7 @@ fn read_snapshot(
     };
     let id = id.to_string();
     let mut facts = HashMap::new();
-    collect_facts(&data["tree"], &window, false, &mut facts);
+    collect_facts(&data["tree"], &window, (false, false), &mut facts);
     let snap = Snapshot {
         id,
         app: app.to_string(),
@@ -491,7 +500,12 @@ struct Window {
     title: String,
 }
 
-fn collect_facts(node: &Value, window: &Window, in_dialog: bool, out: &mut HashMap<String, Facts>) {
+fn collect_facts(
+    node: &Value,
+    window: &Window,
+    (in_dialog, in_web): (bool, bool),
+    out: &mut HashMap<String, Facts>,
+) {
     let states = node["states"].as_array();
     let has = |state: &str| states.is_some_and(|s| s.iter().any(|x| x == state));
     if let Some(r) = node["ref_id"].as_str() {
@@ -512,12 +526,15 @@ fn collect_facts(node: &Value, window: &Window, in_dialog: bool, out: &mut HashM
                 in_dialog,
                 focused: has("focused"),
                 value: node["value"].as_str().map(str::to_string),
+                in_web,
             },
         );
     }
-    let dialog = in_dialog || matches!(node["role"].as_str(), Some("sheet" | "dialog" | "alert"));
+    let role = node["role"].as_str();
+    let dialog = in_dialog || matches!(role, Some("sheet" | "dialog" | "alert"));
+    let web = in_web || role == Some("webarea");
     for child in node["children"].as_array().into_iter().flatten() {
-        collect_facts(child, window, dialog, out);
+        collect_facts(child, window, (dialog, web), out);
     }
 }
 

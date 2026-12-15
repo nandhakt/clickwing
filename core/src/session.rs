@@ -27,6 +27,11 @@ pub trait Shell {
     fn is_default_button(&self, app: &str, facts: &Facts) -> bool;
     /// Bring an app forward (fast path only). False if it could not.
     fn activate(&mut self, bundle_id: &str) -> bool;
+    /// `TargetProbe`: whether this text element is rich text, whose page never hears a set
+    /// value. Web text areas count: the accessibility tree cannot tell them from editors.
+    fn is_rich_text(&self, app: &str, facts: &Facts) -> bool;
+    /// Bundle ID of the frontmost app.
+    fn frontmost(&self) -> Option<String>;
 }
 
 /// One step as the tool contract's `act` gives it, already validated against the schema.
@@ -76,6 +81,10 @@ pub struct StepResult {
     pub confirmed: bool,
     /// The driver's error code for `driver_error`, such as `TIMEOUT`.
     pub error: Option<String>,
+    /// Why a step was refused as invalid (`rich_text`, `focus_web`), or `focus_moved` when
+    /// the step took the front and the core gave it back. Not yet in the tool result:
+    /// DECISIONS.md, D17.
+    pub note: Option<&'static str>,
 }
 
 pub struct ActResult {
@@ -219,6 +228,13 @@ impl<S: Shell> Session<S> {
         let Some(target) = target else {
             return (plain(Status::Invalid), None, Some(app));
         };
+        if let Some(note) = self.unworkable(op, &app, r.target.as_deref(), &target.bundle_id) {
+            let refused = StepResult {
+                note: Some(note),
+                ..plain(Status::Invalid)
+            };
+            return (refused, None, Some(app));
+        }
         let action = Action {
             op,
             text: r.text.clone(),
@@ -229,6 +245,10 @@ impl<S: Shell> Session<S> {
             Err(refused) => return (refused, None, Some(app)),
         };
         self.count();
+        // Background mode: no step may take the front. Activate is the one that means to.
+        let front = (op != Op::Activate)
+            .then(|| self.shell.frontmost())
+            .flatten();
         let outcome = match step {
             Some(s) => self.driver.act(&s),
             None if self.shell.activate(&target.bundle_id) => Ok(()),
@@ -237,12 +257,14 @@ impl<S: Shell> Session<S> {
                 message: "could not bring the app forward".into(),
             }),
         };
+        let note = front.and_then(|f| self.give_back_front(f, op));
         let done = |status, error| StepResult {
             status,
             tier,
             rule: rule.clone(),
             confirmed,
             error,
+            note,
         };
         match outcome {
             Ok(()) => (done(Status::Executed, None), None, Some(app)),
@@ -251,6 +273,39 @@ impl<S: Shell> Session<S> {
                 (done(Status::DriverError, Some(code)), None, Some(app))
             }
         }
+    }
+
+    /// A step the driver would run but that cannot work as asked: refused before the gate,
+    /// so the person is never asked about it.
+    fn unworkable(
+        &self,
+        op: Op,
+        app: &str,
+        target: Option<&str>,
+        bundle: &str,
+    ) -> Option<&'static str> {
+        let (_, f) = self.driver.facts(target?)?;
+        match op {
+            // The text would change but the page's input event never fires.
+            Op::SetValue if f.in_web && self.shell.is_rich_text(app, f) => Some("rich_text"),
+            // Focusing web content in Safari brings Safari to the front.
+            Op::Focus if f.in_web && bundle.starts_with("com.apple.Safari") => Some("focus_web"),
+            _ => None,
+        }
+    }
+
+    /// If a step moved another app to the front, puts the one that was there back and logs it.
+    fn give_back_front(&mut self, was: String, op: Op) -> Option<&'static str> {
+        let now = self.shell.frontmost();
+        if now.as_deref() == Some(was.as_str()) {
+            return None;
+        }
+        let restored = self.shell.activate(&was);
+        self.driver.log(
+            serde_json::json!({ "event": "focus_moved", "op": format!("{op:?}"),
+            "front_was": was, "front_became": now, "restored": restored }),
+        );
+        Some("focus_moved")
     }
 
     /// The gate, with consent and confirmation asked through the shell.
@@ -274,6 +329,7 @@ impl<S: Shell> Session<S> {
                         rule: Some(rule),
                         confirmed: false,
                         error: None,
+                        note: None,
                     });
                 }
                 Decision::AskConsent => {
@@ -402,6 +458,7 @@ fn plain(status: Status) -> StepResult {
         rule: None,
         confirmed: false,
         error: None,
+        note: None,
     }
 }
 

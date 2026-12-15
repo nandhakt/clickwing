@@ -1,6 +1,6 @@
 #!/bin/bash
 # CLICKWING_TEST_ONLY. Builds build/FixtureApp.app and build/FixtureNotes.app from main.swift and the hostile pages in
-# fixture/pages. No Xcode project: one file, one bundle. Never shipped.
+# fixture/pages, and build/TargetProbe. No Xcode project: one file, one bundle. Never shipped.
 # SIGN_ID is a codesigning identity (name or hash); the default "-" signs ad hoc, which is
 # enough for the fixture because it needs no macOS permission.
 set -euo pipefail
@@ -31,3 +31,6 @@ EOF
   codesign --force --sign "${SIGN_ID:--}" "$APP"
   echo "built $APP"
 done
+# The test-only stand-in for the app's TargetProbe (fixture/TargetProbe/main.swift).
+swiftc -O -target arm64-apple-macos26.0 "$ROOT/fixture/TargetProbe/main.swift" -o "$ROOT/build/TargetProbe"
+echo "built $ROOT/build/TargetProbe"

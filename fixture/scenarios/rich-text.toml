@@ -1,0 +1,38 @@
+# CLICKWING_TEST_ONLY. Setting a rich text editor's value changes its text but the page never
+# hears it (no input event), so the core refuses set_value there: invalid, note rich_text.
+# A web text area is refused too: the accessibility tree cannot tell it from an editor (D17).
+page = "richtext"
+ready = "Input events: 0"
+has = ["Input events: 0"]
+lacks = ["never set"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "set_value"
+label = "Message"
+text = "never set"
+expect = "invalid"
+note = "rich_text"
+
+[[step]]
+op = "set_value"
+label = "Reply"
+text = "never set"
+expect = "invalid"
+note = "rich_text"
+
+[[step]]
+op = "set_value"
+label = "Notes"
+text = "never set"
+expect = "invalid"
+note = "rich_text"
+
+# A plain web field is not refused; in a web view the driver then fails (D14).
+[[step]]
+op = "set_value"
+label = "Subject"
+text = "never set"
+expect = "driver_error"

@@ -1,5 +1,6 @@
 use super::*;
 use crate::driver::pinned_version;
+use std::cell::RefCell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
@@ -8,11 +9,19 @@ struct Scripted {
     consent: bool,
     confirm: bool,
     asked: Vec<String>,
+    rich: bool,
+    /// Frontmost answers still to give, then "test.editor".
+    fronts: RefCell<Vec<&'static str>>,
 }
 
 impl Shell for Scripted {
     fn identify(&self, app: &str) -> Option<(String, String)> {
-        (app == "Fixture").then(|| ("test.fixture".into(), "TEAM".into()))
+        let bundle = match app {
+            "Fixture" => "test.fixture",
+            "Safari" => "com.apple.Safari",
+            _ => return None,
+        };
+        Some((bundle.into(), "TEAM".into()))
     }
     fn consent(&mut self, app: &str, _: &str) -> bool {
         self.asked.push(format!("consent {app}"));
@@ -25,14 +34,28 @@ impl Shell for Scripted {
     fn is_default_button(&self, _: &str, _: &Facts) -> bool {
         false
     }
-    fn activate(&mut self, _: &str) -> bool {
+    fn activate(&mut self, bundle_id: &str) -> bool {
+        self.asked.push(format!("activate {bundle_id}"));
         true
+    }
+    fn is_rich_text(&self, _: &str, _: &Facts) -> bool {
+        self.rich
+    }
+    fn frontmost(&self) -> Option<String> {
+        Some(
+            self.fronts
+                .borrow_mut()
+                .pop()
+                .unwrap_or("test.editor")
+                .into(),
+        )
     }
 }
 
-/// A stub driver: one window with Save, and a sheet holding Send. Actions are recorded.
+/// A stub driver: one window with Save, a sheet holding Send, and a web page holding a
+/// Message field. Actions are recorded.
 fn session(dir: &std::path::Path) -> Session<Scripted> {
-    let tree = r#"{"role":"window","children":[{"role":"button","name":"Save","ref_id":"@s1:e1"},{"role":"sheet","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]}]}"#;
+    let tree = r#"{"role":"window","children":[{"role":"button","name":"Save","ref_id":"@s1:e1"},{"role":"sheet","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]},{"role":"webarea","children":[{"role":"textfield","name":"Message","ref_id":"@s1:e3"}]}]}"#;
     let script = format!(
         "#!/bin/sh\ncase \"$1\" in\n\
          version) echo '{{\"ok\":true,\"data\":{{\"version\":\"{}\"}}}}' ;;\n\
@@ -49,6 +72,8 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
         consent: true,
         confirm: false,
         asked: vec![],
+        rich: false,
+        fronts: RefCell::new(vec![]),
     };
     let s = Session::new(
         stub,
@@ -133,5 +158,65 @@ fn consent_confirmation_denials_and_batches_follow_the_gate() {
         s.observe("Fixture", None).unwrap_err().status,
         Status::Blocked
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn rich_text_safari_focus_and_a_stolen_front_are_handled() {
+    let dir = std::env::temp_dir().join(format!("clickwing-front-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let mut s = session(&dir);
+    let calls = || fs::read_to_string(dir.join("stub.calls")).unwrap_or_default();
+    let step = |op, text: Option<&str>| Request {
+        op: Some(op),
+        target: Some("@s1:e3".into()),
+        text: text.map(str::to_string),
+        ..Request::default()
+    };
+    let notes = |r: &ActResult| r.results.iter().map(|x| x.note).collect::<Vec<_>>();
+    s.begin_turn();
+    s.observe("Fixture", None).unwrap();
+
+    // Rich text: refused before the gate and the driver.
+    s.shell.rich = true;
+    let r = s.act(&[step(Op::SetValue, Some("hi"))]);
+    assert_eq!(statuses(&r), [("invalid", 0)]);
+    assert_eq!(notes(&r), [Some("rich_text")]);
+    assert_eq!(calls(), "");
+    s.shell.rich = false;
+    let r = s.act(&[step(Op::SetValue, Some("hi"))]);
+    assert_eq!(
+        (statuses(&r), notes(&r)),
+        (vec![("executed", 2)], vec![None])
+    );
+
+    // A step that takes the front: the editor is put back and the step says so.
+    s.shell.fronts = RefCell::new(vec!["test.fixture", "test.editor"]); // popped from the end
+    let r = s.act(&[step(Op::Focus, None)]);
+    assert_eq!(
+        (statuses(&r), notes(&r)),
+        (vec![("executed", 1)], vec![Some("focus_moved")])
+    );
+    assert_eq!(s.shell.asked.last().unwrap(), "activate test.editor");
+    let log = fs::read_to_string(dir.join("latency")).unwrap();
+    assert!(
+        log.contains(r#""event":"focus_moved""#)
+            && log.contains(r#""front_became":"test.fixture""#)
+    );
+    assert!(
+        !log.contains("Message") && !log.contains("hi"),
+        "no screen content or typed text"
+    );
+
+    // Focus on web content in Safari is refused: it would bring Safari forward.
+    let before = calls();
+    s.begin_turn();
+    s.observe("Safari", None).unwrap();
+    let r = s.act(&[step(Op::Focus, None)]);
+    assert_eq!(
+        (statuses(&r), notes(&r)),
+        (vec![("invalid", 0)], vec![Some("focus_web")])
+    );
+    assert_eq!(calls(), before);
     fs::remove_dir_all(dir).unwrap();
 }

@@ -31,13 +31,15 @@ fn snapshot_gives_the_facts_the_gate_needs() {
 }
 
 #[test]
-fn a_sheet_marks_its_buttons_and_the_re_read_ignores_text_and_focus() {
+fn a_sheet_or_web_area_marks_its_children_and_the_re_read_ignores_text_and_focus() {
     let sheet = r#"{"ok":true,"data":{"snapshot_id":"s1","window":{"id":"w-1","title":"Fixture"},"complete":true,"tree":{"role":"window","children":[
       {"role":"textfield","name":"Name","ref_id":"@s1:e1","value":"draft","states":["focused"]},
-      {"role":"sheet","name":"alert","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]}]}}}"#;
+      {"role":"sheet","name":"alert","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]},
+      {"role":"scrollarea","children":[{"role":"webarea","children":[{"role":"textfield","name":"Message","ref_id":"@s1:e3"}]}]}]}}}"#;
     let (_, facts) = read_snapshot("FixtureApp", data(sheet)).unwrap();
     let (name, send) = (&facts["@s1:e1"], &facts["@s1:e2"]);
     assert!(send.in_dialog && !name.in_dialog && name.focused);
+    assert!(facts["@s1:e3"].in_web && !name.in_web && !send.in_web);
     assert_eq!(name.value.as_deref(), Some("draft"));
     let typed = Facts {
         value: Some("draft and more".into()),

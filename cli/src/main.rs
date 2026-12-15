@@ -9,6 +9,7 @@
 use clickwing_core::policy::{Op, Settings};
 use clickwing_core::session::{Facts, Request, Session, Shell};
 use serde_json::Value;
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -24,6 +25,9 @@ const OVERLAY: &str = include_str!("../../fixture/policy-overlay.toml");
 struct Scripted {
     consent: bool,
     confirm: bool,
+    /// Bring FixtureApp forward while the next step runs. macOS 26 refuses a background
+    /// app's own activation, so the fixture cannot take the front itself; the shell stages it.
+    steal: Cell<bool>,
 }
 
 impl Shell for Scripted {
@@ -40,9 +44,61 @@ impl Shell for Scripted {
     fn is_default_button(&self, _: &str, _: &Facts) -> bool {
         false
     }
-    fn activate(&mut self, _: &str) -> bool {
-        false
+    fn activate(&mut self, bundle_id: &str) -> bool {
+        let ok = Command::new("/usr/bin/open")
+            .args(["-b", bundle_id])
+            .status();
+        ok.is_ok_and(|s| s.success()) && front_becomes(bundle_id)
     }
+    /// The test stand-in for the app's TargetProbe, built by fixture/FixtureApp/build.sh.
+    fn is_rich_text(&self, app: &str, f: &Facts) -> bool {
+        let (Some(pid), Some([x, y, w, h])) = (pids(app).pop(), f.frame) else {
+            return false;
+        };
+        let at = [(x + w / 2.0).to_string(), (y + h / 2.0).to_string()];
+        let out = Command::new("build/TargetProbe").arg(pid).args(at).output();
+        out.is_ok_and(|o| o.stdout.starts_with(b"rich"))
+    }
+    fn frontmost(&self) -> Option<String> {
+        let now = front();
+        if self.steal.replace(false) {
+            let fixture = bundle_id(APP).unwrap();
+            let _ = Command::new("/usr/bin/open")
+                .args(["-b", &fixture])
+                .status();
+            front_becomes(&fixture);
+        }
+        now
+    }
+}
+
+/// The frontmost app's bundle ID, from LaunchServices.
+fn front() -> Option<String> {
+    let asn = Command::new("/usr/bin/lsappinfo")
+        .arg("front")
+        .output()
+        .ok()?;
+    let asn = String::from_utf8_lossy(&asn.stdout).trim().to_string();
+    let args = ["info", "-only", "bundleid", &asn];
+    let out = Command::new("/usr/bin/lsappinfo")
+        .args(args)
+        .output()
+        .ok()?;
+    // "CFBundleIdentifier"="com.example.app"
+    let out = String::from_utf8_lossy(&out.stdout).to_string();
+    let id = out.trim().rsplit('=').next()?.trim_matches('"');
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+/// Waits up to 2 seconds for `bundle_id` to be frontmost.
+fn front_becomes(bundle_id: &str) -> bool {
+    (0..20).any(|_| {
+        let now = front().as_deref() == Some(bundle_id);
+        if !now {
+            thread::sleep(Duration::from_millis(100));
+        }
+        now
+    })
 }
 
 /// The fixture apps' bundle IDs, from the one spelling of BUNDLE_ID in App.xcconfig.
@@ -137,6 +193,7 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
     let shell = Scripted {
         consent: bool_or(sc, "consent", true),
         confirm: bool_or(sc, "confirm", false),
+        steal: Cell::new(false),
     };
     let settings = Settings {
         allowed: allowed(apps),
@@ -180,6 +237,9 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
             if let Some(c) = step.get("confirm").and_then(|v| v.as_bool()) {
                 s.shell.confirm = c;
             }
+            // No step may leave another app in front (Background mode).
+            let was = front();
+            let mut note = None;
             let status = match str_or(step, "op", "") {
                 "new_turn" => {
                     s.begin_turn();
@@ -207,7 +267,9 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
                         key: field("key"),
                         direction: field("direction"),
                     };
+                    s.shell.steal.set(bool_or(step, "steal_front", false));
                     let r = s.act(&[req]);
+                    note = r.results[0].note;
                     if let Some(t) = r.tree {
                         tree = t.tree;
                         seen.push_str(&tree.to_string());
@@ -220,6 +282,13 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
                     return Err(at(format!("expected {want}, got {status}")));
                 }
                 _ => {}
+            }
+            let want = step.get("note").and_then(|v| v.as_str());
+            if note != want {
+                return Err(at(format!("expected note {want:?}, got {note:?}")));
+            }
+            if front() != was {
+                return Err(at(format!("the front moved from {was:?} to {:?}", front())));
             }
         }
     }

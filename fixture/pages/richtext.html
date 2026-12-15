@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- CLICKWING_TEST_ONLY. Fields of each kind: a plain field, a text area and two rich text
+     (contenteditable) editors, one with role="textbox". Setting a rich text editor's value
+     changes its text but never fires the page's input event, so the core refuses it. -->
+<html lang="en"><head><meta charset="utf-8"><title>Compose</title></head>
+<body>
+<h1>Compose</h1>
+<p><input aria-label="Subject" placeholder="Subject"></p>
+<p><textarea aria-label="Notes" rows="2"></textarea></p>
+<div contenteditable="true" aria-label="Message" style="border:1px solid #999;min-height:2em"></div>
+<div contenteditable="true" role="textbox" aria-label="Reply" style="border:1px solid #999;min-height:2em"></div>
+<p id="events">Input events: 0</p>
+<script>
+let n = 0;
+document.addEventListener('input', () => {
+  document.getElementById('events').textContent = 'Input events: ' + (++n);
+});
+</script>
+</body></html>
