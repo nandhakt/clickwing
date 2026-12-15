@@ -1,0 +1,4 @@
+// The one place ClickWing's bundle ID is set. Every script and, from M12, the Xcode project
+// read it from here; nothing else spells it out. The test apps append ".spike" and ".fixture".
+// Set on 2026-12-15. The domain is confirmed before M22; until then nothing public is built.
+BUNDLE_ID = com.replacekit.clickwing

@@ -1,0 +1,4 @@
+# The one Rust version ClickWing builds with. Raising it is its own pull request.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

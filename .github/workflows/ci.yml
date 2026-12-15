@@ -1,0 +1,39 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # Linux until the Mac app exists (M12): the core is platform-neutral. See DECISIONS.md, D3.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the secret scan reads every commit
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install || rustup show
+      - name: Install the check tools, pinned by version and SHA-256
+        run: |
+          set -euo pipefail
+          get() { curl -fsSL "$1" -o "$3"; echo "$2  $3" | sha256sum -c -; }
+          get https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb /tmp/gitleaks.tgz
+          get https://github.com/EmbarkStudios/cargo-deny/releases/download/0.21.0/cargo-deny-0.21.0-x86_64-unknown-linux-musl.tar.gz \
+            a2170b854ff697e79e39c4c538981c9c1bdd803addbae6719a4cb66b4585a903 /tmp/cargo-deny.tgz
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf /tmp/gitleaks.tgz -C "$HOME/.local/bin" gitleaks
+          tar -xzf /tmp/cargo-deny.tgz -C "$HOME/.local/bin" --strip-components=1 \
+            cargo-deny-0.21.0-x86_64-unknown-linux-musl/cargo-deny
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: make test

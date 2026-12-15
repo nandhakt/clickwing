@@ -1,0 +1,13 @@
+ClickWing includes or redistributes the following third-party work.
+
+agent-desktop v1.4.1
+  https://github.com/vercel-labs/agent-desktop
+  Licensed under the Apache License, Version 2.0. The licence text is in
+  third_party/agent-desktop-LICENSE.
+  - The release binaries are bundled unmodified inside ClickWing.app (from M4). The pinned
+    version and hashes are in third_party/agent-desktop.lock.
+  - third_party/agent-desktop-usage.md is the unmodified output of that release's
+    `skills get desktop` and `skills get platform` commands.
+
+Added when they are bundled (M12): SN Pro and JetBrains Mono (SIL Open Font License 1.1)
+and Phosphor Icons (MIT), each with its licence text.

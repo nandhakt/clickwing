@@ -1,0 +1,14 @@
+# The one agent-desktop release ClickWing ships. Raising the pin is its own pull request.
+# Source: https://github.com/vercel-labs/agent-desktop/releases/tag/v1.4.1 (Apache-2.0)
+# Archive lines were checked against the release's checksums.txt on 2026-12-15.
+# Binary lines (arch, file, SHA-256 of the unpacked file) are added when the archives are
+# unpacked; spike/SpikeApp/build.sh refuses a driver that does not match them.
+version v1.4.1
+archive agent-desktop-v1.4.1-aarch64-apple-darwin.tar.gz 2954c39e95c9091092f3a7422be3c996cb272022dcc4e1bbe4ebb2263f61c038
+archive agent-desktop-v1.4.1-x86_64-apple-darwin.tar.gz d8d0b4705f353ac666c4ce775c72d2d196c16d63514aa75a36b6a903b9f77710
+archive agent-desktop-ffi-v1.4.1-aarch64-apple-darwin.tar.gz f4e515e40d22c22f0c6cf7e284df61ae062ba5701b96960b250e8ac4a177973a
+aarch64 agent-desktop be27bc095b059e6214b17eb81f0caac1547ff6a523a805dd6c98117b273696ca
+aarch64 agent-desktop-macos-helper e140f59473406a56dda02a81921171df4b8b7cd49bb1b983f38e95eeae32d30d
+x86_64 agent-desktop 76649153d05146e70ba6237b1ead598a94a8901b34b4ea5a140cd74d01a10ea8
+x86_64 agent-desktop-macos-helper 44179e85d401e902031bc316e0d11711ab7bc7273f4f8e3b63235d73e799c140
+aarch64 libagent_desktop_ffi.dylib ae942aa166960ebc9849590103c772c9eb9bb723370683085ce86b20379ce0eb

@@ -1,0 +1,9 @@
+# Changes to the gate, its data, the prompt, the tool contract, the rules and the workflows need review.
+/policy/              @nandhakt
+/core/src/policy/     @nandhakt
+/prompts/             @nandhakt
+/schema/              @nandhakt
+/specs/               @nandhakt
+/AGENTS.md            @nandhakt
+/.github/             @nandhakt
+/third_party/         @nandhakt

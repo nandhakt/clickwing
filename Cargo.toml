@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["core"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# A dependency no target uses is a warning; `make lint` turns warnings into errors.
+[workspace.lints.cargo]
+unused_dependencies = "warn"

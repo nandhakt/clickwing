@@ -1,0 +1,10 @@
+[package]
+name = "clickwing-core"
+description = "ClickWing's trusted core: session, router, policy gate, engines, driver wrapper, logs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

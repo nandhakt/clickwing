@@ -1,0 +1,85 @@
+# ClickWing: rules for coding agents
+
+ClickWing is a free, MIT-licensed macOS menu bar app that operates desktop apps by voice or typed request. Every action passes one policy gate.
+
+`CLAUDE.md` is a link to this file.
+
+## Read first
+
+- **The spec is the source of truth:** `specs/ClickWing build spec.md`. It has the architecture, the 22 milestones and the 28 acceptance tests. Do not restate it here; change it there.
+- **What phase 0 found:** `docs/PHASE0.md`. Real flags, message shapes, timings and the reasons behind several spec rules.
+- **Where the code departs from the spec:** `DECISIONS.md`.
+- **The UI rules:** `design/replacekit/DESIGN.md`. The values are in `tokens.json` beside it.
+
+## Six rules that are never traded away
+
+1. No code path reaches the driver without passing the gate.
+2. No tool is added to, or field added to, the model contract without a change to this spec.
+3. No screen content stays on disk after a turn ends, and none goes in logs. Typed text and audio are never written to disk or logs.
+4. No vendor credential file is read; no vendor API is called with a plan login.
+5. No new network endpoint.
+6. UI follows design/replacekit/DESIGN.md; no raw colours or sizes in views.
+
+If a task seems to need one of these broken, stop and ask.
+
+## Platform
+
+ClickWing 1.0 runs on macOS 26 or later, on Apple silicon only. Intel Macs are not supported: nothing was tested on one. Builds are arm64.
+
+## Standing rules
+
+- **No code is copied from other projects.** Everything here is written fresh under MIT. A dependency is added as a dependency, with its licence, never pasted in.
+- **Never touch the person's vendor logins.** Do not read, copy or store Claude Code credentials, and do not open Claude Code's configuration folder. ClickWing runs the person's own unmodified `claude`.
+- **Test-only parts never ship.** The scripted shell and the test-only policy overlay live in `cli/` and `fixture/`, carry the marker `CLICKWING_TEST_ONLY`, and must make the release build fail if they reach the app bundle.
+- **The driver is never run without `AGENT_DESKTOP_HOME`** set to ClickWing's private folder. Otherwise it writes ref maps into `~/.agent-desktop`.
+- **Dependencies wait 7 days.** `.cargo/config.toml` makes Cargo ignore a crate version published in the last 7 days. Do not lower it or work round it to get a new release. An unused dependency fails `make test`.
+- **The bundle ID is spelled in one place:** `BUNDLE_ID` in `App.xcconfig`.
+- **One milestone at a time, in spec order.** Build it, run its check, commit as `M<n>: <what>`, update the status table below.
+- **A departure from the spec gets a `DECISIONS.md` entry in the same commit.** A change to the tool contract, the gate or the prompt changes the spec first.
+- **Ask the maintainer before** anything that spends money, creates an account or publishes, and for steps that need hands on a Mac (granting a permission, pressing real keys, the clean-Mac runs).
+- **Commit under the maintainer's GitHub noreply address.** Run `git config user.email` before every commit; it must end in `@users.noreply.github.com`. GitHub refuses a push that exposes a private address. Do not rewrite history.
+- **This tree is written to be public.** No home-folder paths, account names, hostnames, email addresses, private links, names of the maintainer's other apps, or details of the maintainer's accounts and plans in any file or commit message. Write "the maintainer"; the name appears only in `LICENSE`, `design/replacekit/LICENSE.md`, `CODEOWNERS`, `README.md` and the spec byline.
+- **The logos and the ClickWing name are not MIT.** `design/replacekit/LICENSE.md` says how they may be used. `design/replacekit/` holds only `DESIGN.md`, `tokens.json`, `LICENSE.md` and `logos/`; it is the maintainer's kit, so report a problem in it and do not edit it.
+- **Nothing public is built** until the maintainer confirms the bundle ID's domain, before M22. The GitHub repository is private; do not change that.
+- **Report what ran.** Paste the result of `make test`; say which checks could not run.
+
+## Layout
+
+What exists today. The full planned layout is in the spec, under "Repository, build and release".
+
+```text
+App.xcconfig            BUNDLE_ID, the one place the bundle ID is set
+Cargo.toml              the workspace; rust-toolchain.toml pins Rust; deny.toml sets the dependency rules
+core/                   Rust crate clickwing-core: empty until M4 and M5
+design/replacekit/      DESIGN.md (binding), tokens.json, LICENSE.md, logos/
+docs/                   PHASE0.md: what phase 0 found, the two manual checks included
+fixture/FixtureApp/     the test window the driver reads and clicks (minimal; M6 completes it)
+specs/                  the build spec and its one-page summary
+spike/                  phase 0 throwaway scripts and the signed test app; not shipped
+third_party/            agent-desktop.lock (the pinned driver), its usage guide, NOTICE
+.github/                ci.yml, CODEOWNERS
+```
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `make test` | Everything CI runs: secret scan, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` |
+| `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app` |
+| `SIGN_ID=<identity hash> spike/SpikeApp/build.sh` | Builds the signed phase 0 test app |
+
+`make dev`, `make test-integration` and `make bench` arrive with the milestones that give them something to run (M12, M6, M18).
+
+## Status
+
+| Milestone | State |
+| --- | --- |
+| M1, M2 (phase 0) | Done, with both manual checks: see `docs/PHASE0.md`, Manual checks |
+| M3 Repository skeleton, CI, rule files | Done. CI is green on the private GitHub repository `clickwing` |
+| M4 Driver wrapper | Unblocked: check 1 showed one grant to the app is enough, so M4 wraps the driver's CLI. Starts once the maintainer has reviewed the new repository |
+| M5 to M23 | Not started. M8 was removed with Codex |
+
+### Waiting on the maintainer
+
+- **A review of the new repository.** M4 starts after it.
+- **The bundle ID's domain**, before M22.
