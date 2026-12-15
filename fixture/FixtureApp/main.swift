@@ -13,9 +13,25 @@
 //   Colour pop-up, Fruit list, Size    which way the driver can choose an option headless
 //   combo box, Chosen line             (DECISIONS.md, D13)
 //   Status line                        shows the last control used, so a test can see the effect
+//   Site box (--page keyonly only)     stands in for a browser's web content: reports itself as
+//                                      a web area and holds plain fields. Search takes a set value,
+//                                      as a Chrome field does; Voucher ignores it, as a page script
+//                                      that resets non-key input does (D20)
 // Built twice, as FixtureApp and FixtureNotes: AT-17 reads one and types in the other.
 import AppKit
 import WebKit
+
+/// Web content, as accessibility sees it, made of plain AppKit fields.
+final class SiteBox: NSStackView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { NSAccessibility.Role(rawValue: "AXWebArea") }
+    override func accessibilityLabel() -> String? { "Site" }
+}
+
+/// A field that ignores a value set through accessibility: only keys change it.
+final class KeysOnlyField: NSTextField {
+    override func setAccessibilityValue(_ value: Any?) {}
+}
 
 final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 860),
@@ -71,7 +87,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
             NSStackView(views: [button("Next item", #selector(nextItem)), item]),
             NSStackView(views: [colour, fruit, size, chosen]),
             web,
-        ]
+        ] + (page == "keyonly" ? [site()] : [])
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 12
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
@@ -83,11 +99,21 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func site() -> NSView {
+        let search = NSTextField(string: ""), code = KeysOnlyField(string: "")
+        search.setAccessibilityLabel("Search"); code.setAccessibilityLabel("Voucher")
+        for f in [search, code] { f.widthAnchor.constraint(equalToConstant: 200).isActive = true }
+        return SiteBox(views: [search, code])
+    }
+
     /// The page named by `--page`, else instructions. Headless, the driver cannot open a pop-up
     /// menu, so the page is chosen at launch rather than on screen.
-    func showPage() {
+    let page: String? = {
         let args = CommandLine.arguments
-        let page = args.firstIndex(of: "--page").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        return args.firstIndex(of: "--page").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+    }()
+
+    func showPage() {
         guard let url = Bundle.main.url(forResource: page ?? "instructions", withExtension: "html", subdirectory: "pages")
         else { return }
         web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())

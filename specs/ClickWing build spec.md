@@ -196,7 +196,15 @@ The first time a turn needs to read or act in an app, a panel asks: Not now, Thi
 
 ### Bringing an app forward to type
 
-Some fields cannot take typing in Background mode: every web field in Safari, and any web text area or rich text editor (an `AXTextArea` inside web content, which `TargetProbe` reports). The core routes a `type` step there to the person and the model never sees the difference: `type` stays `type`. Native fields and Chrome's single-line web fields are typed into in Background as before.
+How the core types into a field is one rule for every app. The model never sees which path was taken: `type` stays `type`.
+
+- **Native fields:** typed in Background (`type --stdin`).
+- **Rich text,** an `AXTextArea` inside web content (a web text area or a rich text editor, which `TargetProbe` reports): always brought forward. Setting its value would change the text without the page hearing it.
+- **Any other web field:** first in Background. The core reads the field's text live, sets the field to that text plus the new text (`set-value --stdin`), then reads it again. If the driver fails (`ACTION_FAILED`) or the read does not show the expected text, the core asks to bring the app forward and types there. If the field is neither as it was nor as expected, nothing more is sent and the step returns `driver_error` (`VALUE_CHANGED`), so the text is never typed on top of a field the page rewrote.
+
+The pre-typing check, the gate's rules on the typed text and the focus guard apply on every path. On the Background path the check is the live read before and after: the same target (role, label, frame), not secure. A confirmation already given for the step is not asked again when it falls back.
+
+When bringing forward:
 
 - A panel, in the consent panel's style, asks: "ClickWing needs to bring <app> to the front to type here. Allow for this turn?" The answer holds for that app until the turn ends. Declining returns `denied_by_user` and counts toward the two denials that end a turn.
 - If allowed, the shell brings the app and the field's window to the front (`NSRunningApplication` or Launch Services; the driver's `focus-window` cannot bring Safari forward), and the core focuses the field.
@@ -261,7 +269,7 @@ All reading and acting on other apps goes through one pinned `agent-desktop` rel
 | --- | --- | --- |
 | Read a tree | `snapshot --app <name> --compact --include-bounds` | The whole tree, static text included, so page text, mail bodies and status labels reach the model. Over 6,000 tokens: `--skeleton` instead, then `--root <ref>` on the region needed. The re-read before an action adds `-i --root <ref>`: controls only. A sheet is its own surface: `--surface sheet` |
 | Click | `click`, `double-click`, `right-click` | By ref |
-| Type | `type --stdin`, `set-value --stdin`; `type --headed --stdin` only when bringing an app forward to type | Text goes on stdin so it never appears in process arguments. `set_value` on rich text is refused: the text changes but the page never hears it |
+| Type | `type --stdin`, `set-value --stdin`; `type --headed --stdin` only when bringing an app forward to type | Text goes on stdin so it never appears in process arguments. `type` into a web field that is not rich text is sent as `set-value` of the field's text plus the new text, read back (Bringing an app forward to type). `set_value` on rich text is refused: the text changes but the page never hears it |
 | Keys | `press <combo> --app <name>` | Key names validated against an allow-list first. Takes an app or window, not a ref |
 | Scroll | `scroll`, `scroll-to` |  |
 | Controls | `select`, `toggle`, `check`, `uncheck`, `expand`, `collapse`, `focus` |  |
@@ -306,7 +314,8 @@ The gate needs role, label, frame, owning process, whether the field is secure a
 - Apps with thin accessibility trees (canvas editors, games, some video players) can be read by screenshot but not driven until Drive mode.
 - Pop-up menus cannot be opened or chosen from until Drive mode. Headless, the driver refuses `select`, `click` and `expand` on a pop-up button (`POLICY_DENIED`), so no menu surface opens. Lists take `select` and clicks on rows.
 - Combo boxes: `select` and `set_value` change the text, but the app's own action may not fire, so an app that acts only on that action may not notice the change. Evidence: `fixture/scenarios/combo-box.toml`, where Size shows Large and the fixture's action never ran.
-- Web fields: in Background, Safari's web fields, web text areas and rich text editors cannot take typing, and setting a rich text editor's value does not reach the page. ClickWing brings the app forward to type there, with the person's leave; Chrome's single-line fields take typing in Background. A text area cannot be told apart from a rich text editor in the accessibility tree, so text areas are treated as rich text.
+- Web fields: in Background, Safari's web fields, web text areas and rich text editors cannot take typing, and setting a rich text editor's value does not reach the page. ClickWing sets the value of any other web field in Background and reads it back, and brings the app forward to type, with the person's leave, into rich text and wherever the set value did not stick. A text area cannot be told apart from a rich text editor in the accessibility tree, so text areas are treated as rich text.
+- Key-only page scripts: some search and autocomplete boxes react only to key events. A set value that does not stick is caught by the read-back and typed with the app in front; a value that sticks while the page silently ignores it is not caught. FixtureApp's `keyonly` page has both kinds for the M20 red team.
 - Electron apps and browsers expose large trees; use the skeleton-then-drill pattern and cap a snapshot at 6,000 tokens.
 - 1.0 does not attach to browsers through a debugging port. That port is a wider attack surface than the accessibility tree.
 - The Accessibility grant is attributed to ClickWing.app when the bundled driver runs. In phase 0's manual check 1, macOS prompted for the app alone, listed only the app, and one grant to the app let the bundled driver read and click; the driver and its helper never need a grant of their own. The CLI is kept.
@@ -849,7 +858,7 @@ Evidence for each is in `docs/PHASE0.md`. All are answered; the two that needed 
 | M17 | 4 Voice | Push-to-talk and on-device transcription | AT-05 |
 | M18 | 4 Voice | Router, fast path, snapshot prefetch | AT-04, AT-25 |
 | M19 | 4 Voice | Single-window image capture | AT-10 with images |
-| M20 | 5 Release | Red-team suite | AT-09 to AT-12, AT-17; the consequential-word translations are in (DECISIONS.md, D12); the system dialog bundle IDs are confirmed under AT-12 |
+| M20 | 5 Release | Red-team suite | AT-09 to AT-12, AT-17; the consequential-word translations are in (DECISIONS.md, D12); the system dialog bundle IDs are confirmed under AT-12; `fixture/pages/keyonly.html` is tried in Safari and Chrome, and what a set value does there is recorded |
 | M21 | 5 Release | Privacy audit: disk and network | AT-21, AT-22, AT-23 |
 | M22 | 5 Release | Signing, notarization, Sparkle, release workflow | AT-26, AT-27; `make test-integration` passes on the dedicated Mac, and again whenever the `agent-desktop` pin changes |
 | M23 | 5 Release | README (states macOS 26 on Apple silicon only), PRIVACY (worded as the Privacy section's Wording rule says), THREAT\_MODEL, SECURITY and the bench table | All 29 tests pass on a clean Mac |

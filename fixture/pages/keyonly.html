@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- CLICKWING_TEST_ONLY. Page scripts that react only to key events, as some search and
+     autocomplete boxes do. Find hears keys alone: a set value stays in the field but the
+     suggestions never update, which the core's re-read cannot see. Code puts back its last
+     keyed text after any input without keys, so a set value does not stick and the core
+     falls back to typing with the app in front. In FixtureApp's web view a set value fails
+     outright (D14); load the page in a browser to see the two cases (M20). -->
+<html lang="en"><head><meta charset="utf-8"><title>Key-only fields</title></head>
+<body>
+<h1>Key-only fields</h1>
+<p><input id="find" aria-label="Find" placeholder="Find"></p>
+<p id="suggest">Suggestions for: nothing</p>
+<p><input id="code" aria-label="Code" placeholder="Code"></p>
+<p id="keys">Keys heard: 0</p>
+<script>
+let keys = 0, keyed = false, lastKeyed = '';
+const find = document.getElementById('find'), code = document.getElementById('code');
+document.addEventListener('keydown', () => {
+  keyed = true;
+  document.getElementById('keys').textContent = 'Keys heard: ' + (++keys);
+});
+find.addEventListener('keyup', () => {
+  document.getElementById('suggest').textContent = 'Suggestions for: ' + find.value;
+});
+code.addEventListener('input', () => {
+  if (keyed) lastKeyed = code.value; else code.value = lastKeyed;
+  keyed = false;
+});
+</script>
+</body></html>

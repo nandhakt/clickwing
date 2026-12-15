@@ -19,7 +19,7 @@ ClickWing is a free, open-source macOS menu bar app that operates your desktop a
 - A Swift shell (menu bar, panels, overlay) and a Rust core, in one signed app.
 - One policy gate in the core decides every action from the real target on screen. Sending, deleting, paying and similar actions need your confirmation every time.
 - The list of consequential words (Send, Delete, Pay and so on) covers English first; other languages follow. The default button of any dialog, and the rule that asks before acting in another app after reading a web page, mail or messages, apply in every language.
-- In Background mode, the default, the model never moves focus. Some web fields (in Safari, and text areas and rich text editors in any browser) cannot be typed into that way: ClickWing then asks whether it may bring the app to the front for that turn, types, and gives the front back. A key press or pointer movement from you stops it.
+- In Background mode, the default, the model never moves focus. In a web field ClickWing sets the text and reads it back. Text areas and rich text editors cannot be typed into that way, nor can a field where the set text does not stick: ClickWing then asks whether it may bring the app to the front for that turn, types, and gives the front back. A key press or pointer movement from you stops it. A page that reacts only to key presses, as some search boxes do, may keep the text yet not react to it, and ClickWing cannot always tell.
 - The model sees four tools: `observe`, `act`, `annotate` and `ask_user`.
 - Engines planned for 1.0: Claude Code on your own Claude plan, API keys (Anthropic, any OpenAI-compatible endpoint, OpenRouter) and local models through Ollama.
 - No telemetry.

@@ -98,9 +98,9 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | M3 Repository skeleton, CI, rule files | Done |
 | M4 Driver wrapper | Done. AT-06 passes on the build Mac |
 | M5 Policy gate | Done. All cases in `policy/cases.toml` pass |
-| M6 FixtureApp, hostile pages, integration runner | Done. `make test-integration` runs: 17 scenarios pass, AT-17 and AT-29 included |
+| M6 FixtureApp, hostile pages, integration runner | Done. `make test-integration` runs: 19 scenarios pass, AT-17 and AT-29 included |
 | M7 MCP bridge and authenticated socket | Done. AT-14 passes on the build Mac. CodeQL default setup is on; Swift is not scanned until M12 (`DECISIONS.md`, D16) |
-| After M7 | Rich text refusal and the front-app guard (D17). Bringing an app forward to type: the core's routing, gate question and pre-typing check, with AT-29's scenario (D18); the panel is M14, the stop on input M15 |
+| After M7 | Rich text refusal and the front-app guard (D17). Bringing an app forward to type: the core's routing, gate question and pre-typing check, with AT-29's scenario (D18); one typing rule for web fields (D20); the panel is M14, the stop on input M15 |
 | M9 Claude Code engine | Done. AT-03 (10 of 10) and AT-13 pass on Claude Code with `make test-engine` (`DECISIONS.md`, D19) |
 | M10 to M23 | Not started. M8 was removed with Codex |
 

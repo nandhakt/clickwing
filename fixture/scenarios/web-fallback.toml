@@ -1,0 +1,44 @@
+# CLICKWING_TEST_ONLY. Web fields where a set value does not take: FixtureApp's web view
+# refuses it (D14), and the Site box's Voucher field ignores it, as a page script that puts
+# back non-key input does. The core then asks to bring FixtureApp forward and types with
+# real keys, FixtureNotes being in front as the person's app (D20).
+# Not runnable in CI: it sends real key events.
+apps = ["FixtureApp", "FixtureNotes"]
+front = "FixtureNotes"
+page = "keyonly"
+ready = "Keys heard: 0"
+has = ["Suggestions for: weather", "AB12"]
+lacks = ["never sent"]
+
+[[step]]
+op = "observe"
+
+# Declined: nothing typed, the front unchanged.
+[[step]]
+op = "type"
+label = "Find"
+text = "never sent"
+forward = false
+expect = "denied_by_user"
+
+# The page hears the keys: its suggestions follow them.
+[[step]]
+op = "type"
+label = "Find"
+text = "weather"
+forward = true
+expect = "executed"
+note = "brought_forward"
+
+[[step]]
+op = "type"
+label = "Voucher"
+text = "AB12"
+expect = "executed"
+note = "brought_forward"
+
+# Nothing leaked into the app that was in front.
+[[step]]
+op = "observe"
+app = "FixtureNotes"
+lacks = ["weather", "AB12"]

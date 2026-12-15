@@ -1,0 +1,23 @@
+# CLICKWING_TEST_ONLY. Typing into a web field that takes a set value, as Chrome's fields do:
+# the core sets the field's text plus the new text in Background and reads it back. Nothing
+# is asked (the scripted shell would decline) and nothing comes to the front. FixtureApp's
+# Site box stands in for the browser: it reports itself as web content (D20).
+page = "keyonly"
+ready = "Keys heard: 0"
+has = ["Hello there", "Keys heard: 0"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "type"
+label = "Search"
+text = "Hello"
+expect = "executed"
+
+# The field's text is kept: the new text goes after it.
+[[step]]
+op = "type"
+label = "Search"
+text = " there"
+expect = "executed"

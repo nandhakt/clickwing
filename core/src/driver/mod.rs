@@ -286,7 +286,7 @@ impl Driver {
     /// `delivered_unverified`, and the fresh tree after `act` is the only confirmation.
     pub fn act(&mut self, step: &Step) -> Result<(), DriverError> {
         let app = match step.target() {
-            Some(t) => Some(self.verify(t)?),
+            Some(t) => Some(self.verify(t)?.0),
             None => None,
         };
         let (args, stdin) = step.args();
@@ -297,8 +297,8 @@ impl Driver {
     }
 
     /// Gate step 5: a live read of the target, compared with what was classified.
-    /// Returns the target's app.
-    fn verify(&mut self, target: &str) -> Result<String, DriverError> {
+    /// Returns the target's app and what the read found.
+    fn verify(&mut self, target: &str) -> Result<(String, Facts), DriverError> {
         let (app, known) = self
             .current(target)
             .map(|(a, f)| (a.to_string(), f.clone()))?;
@@ -308,11 +308,20 @@ impl Driver {
             Err(DriverError::Stale { .. }) => None,
             Err(e) => return Err(e),
         };
-        if now.is_some_and(|n| n.same_target(&known)) {
-            Ok(app)
-        } else {
-            Err(self.stale(&app))
+        match now {
+            Some(n) if n.same_target(&known) => Ok((app, n)),
+            _ => Err(self.stale(&app)),
         }
+    }
+
+    /// A field's text, read live after the same check as before an action, for typing by
+    /// setting the value (D20). None is an empty field. A secure field is never read.
+    pub fn live_value(&mut self, target: &str) -> Result<Option<String>, DriverError> {
+        let (_, now) = self.verify(target)?;
+        if now.secure {
+            return Err(failed("NOT_READY", "the field is secure"));
+        }
+        Ok(now.value)
     }
 
     /// Part of the pre-typing check: a live read shows the field focused and not secure, and

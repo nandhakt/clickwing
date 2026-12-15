@@ -183,7 +183,7 @@ impl<S: Shell> Session<S> {
             text: None,
             key: None,
         };
-        self.decide(&action, &target)?;
+        self.decide(&action, &target, false)?;
         let snap = self.driver.snapshot(app, root).map_err(|e| match e {
             DriverError::Stale { .. } => plain(Status::Stale),
             DriverError::Failed { code, .. } => StepResult {
@@ -259,8 +259,11 @@ impl<S: Shell> Session<S> {
             return (plain(Status::Invalid), None, Some(app));
         };
         let facts = r.target.as_deref().and_then(|t| self.driver.facts(t));
-        target.forward = op == Op::Type
-            && facts.is_some_and(|(_, f)| self.background_cannot_type(&app, f, &target.bundle_id));
+        let facts = facts.map(|(_, f)| f.clone());
+        // Typing into web content (D20). Rich text goes forward from the start; any other
+        // web field is set in Background first and goes forward only if that did not work.
+        let web_text = op == Op::Type && facts.as_ref().is_some_and(|f| f.in_web);
+        target.forward = web_text && facts.is_some_and(|f| self.shell.is_rich_text(&app, &f));
         if let Some(note) = self.unworkable(op, &app, r.target.as_deref(), &target.bundle_id) {
             let refused = StepResult {
                 note: Some(note),
@@ -273,26 +276,27 @@ impl<S: Shell> Session<S> {
             text: r.text.clone(),
             key: r.key.clone(),
         };
-        let (tier, rule, confirmed) = match self.decide(&action, &target) {
+        let (tier, rule, confirmed) = match self.decide(&action, &target, false) {
             Ok(d) => d,
             Err(refused) => return (refused, None, Some(app)),
         };
-        self.count();
         // Background mode: no step may take the front. Activate is the one that means to.
         let front = (op != Op::Activate)
             .then(|| self.shell.frontmost())
             .flatten();
         let outcome = match step {
-            Some(Step::Type { target: t, text }) if target.forward => {
-                self.type_forward(&app, &t, &text, &target.bundle_id)
+            Some(Step::Type { target: t, text }) if web_text => {
+                self.type_web(&action, &mut target, &app, &t, &text, confirmed)
             }
-            Some(s) => self.driver.act(&s),
-            None if self.shell.activate(&target.bundle_id) => Ok(()),
-            None => Err(DriverError::Failed {
+            Some(s) => Ok(self.driver.act(&s)),
+            None if self.shell.activate(&target.bundle_id) => Ok(Ok(())),
+            None => Ok(Err(DriverError::Failed {
                 code: "ACTIVATE".into(),
                 message: "could not bring the app forward".into(),
-            }),
+            })),
         };
+        // Counted once it ran, so a second look by the gate sees the counts the first did.
+        self.count();
         let note = front.and_then(|f| self.give_back_front(f, op, target.forward));
         let done = |status, error| StepResult {
             status,
@@ -303,11 +307,63 @@ impl<S: Shell> Session<S> {
             note,
         };
         match outcome {
-            Ok(()) => (done(Status::Executed, None), None, Some(app)),
-            Err(DriverError::Stale { fresh }) => (done(Status::Stale, None), fresh, Some(app)),
-            Err(DriverError::Failed { code, .. }) => {
+            Err(refused) => (refused, None, Some(app)),
+            Ok(Ok(())) => (done(Status::Executed, None), None, Some(app)),
+            Ok(Err(DriverError::Stale { fresh })) => (done(Status::Stale, None), fresh, Some(app)),
+            Ok(Err(DriverError::Failed { code, .. })) => {
                 (done(Status::DriverError, Some(code)), None, Some(app))
             }
+        }
+    }
+
+    /// Typing into a web field. Unless it is rich text, the field's text plus the new text is
+    /// set in Background and read back; if the driver refused it or it did not stick, the
+    /// person is asked to bring the app forward and it is typed there. Err is the gate's
+    /// refusal; confirmation, already given for this step, is not asked again.
+    fn type_web(
+        &mut self,
+        a: &Action,
+        t: &mut Target,
+        app: &str,
+        field: &str,
+        text: &str,
+        confirmed: bool,
+    ) -> Result<Result<(), DriverError>, StepResult> {
+        if !t.forward {
+            match self.set_in_background(field, text) {
+                Ok(true) => return Ok(Ok(())),
+                Ok(false) => t.forward = true,
+                Err(e) => return Ok(Err(e)),
+            }
+            self.decide(a, t, confirmed)?;
+        }
+        Ok(self.type_forward(app, field, text, &t.bundle_id))
+    }
+
+    /// Ok(true) when the re-read shows the field's text plus the new text. Ok(false) when the
+    /// field is as it was, so typing with the app in front may follow. A field changed to
+    /// something else is an error: typing on top of it could double the text.
+    fn set_in_background(&mut self, field: &str, text: &str) -> Result<bool, DriverError> {
+        let before = self.driver.live_value(field)?.unwrap_or_default();
+        let want = format!("{before}{text}");
+        let set = Step::SetValue {
+            target: field.into(),
+            text: want.clone(),
+        };
+        match self.driver.act(&set) {
+            Err(DriverError::Failed { code, .. }) if code == "ACTION_FAILED" => {}
+            r => r?,
+        }
+        let after = self.driver.live_value(field)?.unwrap_or_default();
+        if after == want {
+            Ok(true)
+        } else if after == before {
+            Ok(false)
+        } else {
+            Err(DriverError::Failed {
+                code: "VALUE_CHANGED".into(),
+                message: "the field changed to something else".into(),
+            })
         }
     }
 
@@ -328,12 +384,6 @@ impl<S: Shell> Session<S> {
             Op::Focus if f.in_web && bundle.starts_with("com.apple.Safari") => Some("focus_web"),
             _ => None,
         }
-    }
-
-    /// Web text that cannot take typing in Background mode: any web field in Safari, and a
-    /// web text area or rich text editor anywhere. A single-line field in Chrome can.
-    fn background_cannot_type(&self, app: &str, f: &Facts, bundle: &str) -> bool {
-        f.in_web && (bundle.starts_with("com.apple.Safari") || self.shell.is_rich_text(app, f))
     }
 
     /// Bring forward to type, once the person allowed it. Keys are sent only if the
@@ -387,8 +437,14 @@ impl<S: Shell> Session<S> {
     }
 
     /// The gate, with consent and confirmation asked through the shell.
-    /// Ok is (tier, rule, confirmed); Err is the refusal to return.
-    fn decide(&mut self, a: &Action, t: &Target) -> Result<(u8, Option<String>, bool), StepResult> {
+    /// Ok is (tier, rule, confirmed); Err is the refusal to return. `confirmed` is true when
+    /// the person already confirmed this step, so it is not asked again.
+    fn decide(
+        &mut self,
+        a: &Action,
+        t: &Target,
+        confirmed: bool,
+    ) -> Result<(u8, Option<String>, bool), StepResult> {
         loop {
             self.turn.idle_secs = self.last_input.elapsed().as_secs() as u32;
             let second_ago = Instant::now() - Duration::from_secs(1);
@@ -425,7 +481,7 @@ impl<S: Shell> Session<S> {
                 }
                 Decision::Allow { tier } => return Ok((tier, None, false)),
                 Decision::Confirm { rule, sentence } => {
-                    return if self.shell.confirm(&sentence) {
+                    return if confirmed || self.shell.confirm(&sentence) {
                         Ok((3, Some(rule), true))
                     } else {
                         Err(self.denied(3, Some(rule)))

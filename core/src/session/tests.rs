@@ -66,14 +66,20 @@ impl Shell for Scripted {
 }
 
 /// A stub driver: one window with Save, a sheet holding Send, and a web page holding a
-/// Message field. Actions are recorded.
+/// Message field. Actions are recorded. `set-value` writes the field's value unless the file
+/// `stub.ignore` exists, fails as the driver does when `stub.refuse` exists, and writes
+/// something else when `stub.mangle` exists.
 fn session(dir: &std::path::Path) -> Session<Scripted> {
-    let tree = r#"{"role":"window","children":[{"role":"button","name":"Save","ref_id":"@s1:e1"},{"role":"sheet","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]},{"role":"webarea","children":[{"role":"textfield","name":"Message","ref_id":"@s1:e3","states":["focused"]}]}]}"#;
+    let tree = r#"{"role":"window","children":[{"role":"button","name":"Save","ref_id":"@s1:e1"},{"role":"sheet","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]},{"role":"webarea","children":[{"role":"textfield","name":"Message","ref_id":"@s1:e3","states":["focused"],"value":"'"$(cat "$0.value" 2>/dev/null)"'"}]}]}"#;
     let script = format!(
         "#!/bin/sh\ncase \"$1\" in\n\
          version) echo '{{\"ok\":true,\"data\":{{\"version\":\"{}\"}}}}' ;;\n\
          status) echo '{{\"ok\":true,\"data\":{{\"permissions\":{{\"accessibility\":{{\"state\":\"granted\"}}}}}}}}' ;;\n\
          snapshot) echo '{{\"ok\":true,\"data\":{{\"snapshot_id\":\"s1\",\"window\":{{\"id\":\"w-1\",\"title\":\"Main\"}},\"complete\":true,\"tree\":{tree}}}}}' ;;\n\
+         set-value) echo \"$@\" >> \"$0.calls\"\n\
+           if [ -e \"$0.refuse\" ]; then echo '{{\"ok\":false,\"error\":{{\"code\":\"ACTION_FAILED\"}}}}'; exit 1; fi\n\
+           if [ -e \"$0.mangle\" ]; then printf X > \"$0.value\"; elif [ ! -e \"$0.ignore\" ]; then cat > \"$0.value\"; fi\n\
+           echo '{{\"ok\":true,\"data\":{{}}}}' ;;\n\
          list-windows) echo '{{\"ok\":true,\"data\":[{{\"id\":\"w-1\",\"is_focused\":true}}]}}' ;;\n\
          *) echo \"$@\" >> \"$0.calls\"; echo '{{\"ok\":true,\"data\":{{}}}}' ;;\nesac\n",
         pinned_version()
@@ -300,5 +306,88 @@ fn typing_that_needs_the_front_is_asked_checked_and_given_back() {
     s.observe("Fixture", None).unwrap();
     s.shell.forward = false;
     assert_eq!(statuses(&s.act(&[typing()])), [("denied_by_user", 0)]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_web_field_is_set_in_background_and_typed_in_front_only_if_that_fails() {
+    let dir = std::env::temp_dir().join(format!("clickwing-webtype-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let mut s = session(&dir);
+    let calls = || fs::read_to_string(dir.join("stub.calls")).unwrap_or_default();
+    let flag = |name: &str, on: bool| {
+        let f = dir.join(format!("stub.{name}"));
+        if on {
+            fs::write(f, "").unwrap()
+        } else {
+            let _ = fs::remove_file(f);
+        }
+    };
+    let typing = || Request {
+        op: Some(Op::Type),
+        target: Some("@s1:e3".into()),
+        text: Some("there".into()),
+        ..Request::default()
+    };
+    let notes = |r: &ActResult| r.results.iter().map(|x| x.note).collect::<Vec<_>>();
+    fs::write(dir.join("stub.value"), "Hi ").unwrap();
+    s.begin_turn();
+    s.observe("Fixture", None).unwrap();
+
+    // The field's text plus the new text is set and reads back: done, nothing asked.
+    let r = s.act(&[typing()]);
+    assert_eq!(
+        (statuses(&r), notes(&r)),
+        (vec![("executed", 2)], vec![None])
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("stub.value")).unwrap(),
+        "Hi there"
+    );
+    assert_eq!(calls(), "set-value @s1:e3 --stdin\n");
+    assert!(!s.shell.asked.iter().any(|a| a.starts_with("forward")));
+
+    // The value does not stick: the person is asked; declining sends nothing more.
+    flag("ignore", true);
+    let r = s.act(&[typing()]);
+    assert_eq!(statuses(&r), [("denied_by_user", 0)]);
+    assert_eq!(s.shell.asked.last().unwrap(), "forward Fixture");
+    assert_eq!(calls().lines().count(), 2, "only the second set-value");
+
+    // Allowed: typed with the app in front, then the front is given back.
+    s.shell.forward = true;
+    s.shell.fronts = RefCell::new(vec!["test.fixture", "test.fixture", "test.editor"]);
+    let r = s.act(&[typing()]);
+    assert_eq!(
+        (statuses(&r), notes(&r)),
+        (vec![("executed", 2)], vec![Some("brought_forward")])
+    );
+    assert!(
+        calls().ends_with("set-value @s1:e3 --stdin\nfocus @s1:e3\ntype @s1:e3 --headed --stdin\n")
+    );
+
+    // The driver refuses the value: the same fall back, not asked twice in a turn.
+    flag("ignore", false);
+    flag("refuse", true);
+    s.shell.fronts = RefCell::new(vec!["test.fixture", "test.fixture", "test.editor"]);
+    let r = s.act(&[typing()]);
+    assert_eq!(statuses(&r), [("executed", 2)]);
+    assert!(calls().ends_with("type @s1:e3 --headed --stdin\n"));
+    let forwards = s
+        .shell
+        .asked
+        .iter()
+        .filter(|a| a.starts_with("forward"))
+        .count();
+    assert_eq!(forwards, 2);
+
+    // The field changed to something else: no keys on top of it.
+    flag("refuse", false);
+    flag("mangle", true);
+    let before = calls();
+    let r = s.act(&[typing()]);
+    assert_eq!(statuses(&r), [("driver_error", 2)]);
+    assert_eq!(r.results[0].error.as_deref(), Some("VALUE_CHANGED"));
+    assert_eq!(calls(), before + "set-value @s1:e3 --stdin\n");
     fs::remove_dir_all(dir).unwrap();
 }

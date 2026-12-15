@@ -225,7 +225,9 @@ app = "com.apple.TextEdit"
 team = "OTHERTEAM"
 expect = "consent"
 
-# 4. Bringing an app forward to type: asked per app, per turn, after consent.
+# 4. Bringing an app forward to type: asked per app, per turn, after consent. `forward` is the
+#    core's routing (spec, Bringing an app forward to type): rich text from the start, any
+#    other web field only after its set value did not stick.
 
 [[case]]
 name = "typing that needs the app in front asks the person first"
