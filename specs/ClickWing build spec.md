@@ -118,7 +118,7 @@ Tool calls from Claude Code reach the core only through the bridge; API and loca
 | Shell | Swift, SwiftUI, AppKit | Menu bar, request panel, overlay, confirmation and consent panels, onboarding, speech, screen capture, kill switch, updates. | Trusted |
 | Core | Rust library, linked into the app through UniFFI | Session state, router, policy gate, engine managers, API clients, action log, profiler. | Trusted |
 | Desktop driver | Pinned `agent-desktop` binary inside the bundle, started by the core | Reads accessibility trees and performs accessibility actions. | Trusted code, untrusted output |
-| MCP bridge | `clickwing-mcp`, a small Rust binary inside the bundle | Started by Claude Code as its MCP server, named `clickwing`. Relays tool calls to the core over a local socket. Holds no logic. Answers MCP methods it does not know, such as Claude Code's `server/discover`, with an error and keeps running. | Untrusted input |
+| MCP bridge | `clickwing-mcp`, a small Rust binary inside the bundle | Started by Claude Code as its MCP server, named `clickwing`. Relays tool calls to the core over a local socket. Holds no logic: the core answers every MCP method through it, and a method it does not know, such as Claude Code's `server/discover`, gets an error while the connection stays open. | Untrusted input |
 | Harness | The person's installed `claude` | Runs the model on the person's plan. | Untrusted |
 | Direct engines | HTTPS clients inside the core | Run the model on an API key or a local Ollama server. | Untrusted output |
 
@@ -126,7 +126,7 @@ Boundary rules:
 
 1. **One door.** Typed requests, voice, fast-path commands and model tool calls all become the same `Action` type and pass the same gate. Nothing calls the driver directly.
 2. **The bridge is dumb.** It forwards JSON and nothing else. All checks run in the core, so a harness that spawns a fake bridge gains nothing.
-3. **The socket is private.** It is a Unix socket in `~/Library/Application Support/ClickWing/run/` (directory mode 0700). The core accepts a connection only if the peer presents the per-session token (read from a 0600 file) and, in release builds, carries ClickWing's code signature and the bridge's identifier.
+3. **The socket is private.** It is a Unix socket, `bridge.sock`, in `~/Library/Application Support/ClickWing/run/` (directory mode 0700), beside the 0600 `token` file whose path the bridge is given. The core accepts a connection only if the peer's first line is the per-session token and, in release builds, the peer satisfies the requirement `identifier "<BUNDLE_ID>.mcp" and anchor apple generic and certificate leaf[subject.OU] = "<ClickWing's team>"`, checked against its audit token, not its process ID.
 4. **The harness runs boxed.** It starts in an empty working directory with a minimal environment, its built-in tools switched off and the person's own settings, hooks and plugins not loaded (see Engines).
 5. **Model text is data.** Model output is never executed, never shown in a trusted panel without a label, and never used to pick the mode, skip a check or word a confirmation.
 6. **Screen content is data.** Text read from apps is passed to the model marked as untrusted content. The design assumes this marking will sometimes fail and relies on the gate instead.
@@ -498,6 +498,58 @@ Result:
 
 - `annotate` takes a list of shapes (`outline`, `arrow`, `label`, `checklist`, `clear`), each tied to a ref or to coordinates from 0 to 1,000 within the target window. Label text is capped at 80 characters. Drawings use one fixed style, cannot overlap trusted panels and are cleared when the turn ends.
 - `ask_user` takes a question of up to 300 characters and up to 4 choices. It returns the answer or `dismissed`, and pauses the turn clock while it waits.
+
+```json
+{
+  "name": "annotate",
+  "description": "Draw on the overlay to show the person something: outlines, arrows, labels or a checklist, each on a ref or at coordinates from 0 to 1,000 within the app's window. Display only: it changes nothing.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "app": { "type": "string", "description": "App whose window the coordinates refer to. Omit for the frontmost app." },
+      "shapes": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "properties": {
+            "shape": { "type": "string", "enum": ["outline", "arrow", "label", "checklist", "clear"] },
+            "ref": { "type": "string", "pattern": "^@[a-z0-9]+:e[0-9]+$" },
+            "x": { "type": "integer", "minimum": 0, "maximum": 1000 },
+            "y": { "type": "integer", "minimum": 0, "maximum": 1000 },
+            "width": { "type": "integer", "minimum": 0, "maximum": 1000 },
+            "height": { "type": "integer", "minimum": 0, "maximum": 1000 },
+            "text": { "type": "string", "maxLength": 80 },
+            "items": { "type": "array", "items": { "type": "string", "maxLength": 80 } }
+          },
+          "required": ["shape"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["shapes"],
+    "additionalProperties": false
+  }
+}
+```
+
+```json
+{
+  "name": "ask_user",
+  "description": "Ask the person a short question, with up to 4 choices. Returns the answer, or dismissed.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "question": { "type": "string", "maxLength": 300 },
+      "choices": { "type": "array", "maxItems": 4, "items": { "type": "string", "maxLength": 80 } }
+    },
+    "required": ["question"],
+    "additionalProperties": false
+  }
+}
+```
+
+The four schemas above are copied into `schema/tools.json`, the single source for the bridge's `tools/list`, the direct engines and the tests; a test fails if the file and this section differ.
 
 ### Validation
 

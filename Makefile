@@ -27,6 +27,7 @@ deny:  ## advisories, licences, crate sources
 DRIVER := build/agent-desktop/$(shell awk '$$1=="version"{print $$2}' third_party/agent-desktop.lock)/aarch64/agent-desktop
 test-integration:
 	@test -x $(DRIVER) || { echo "missing $(DRIVER): unpack the pinned archive (third_party/agent-desktop.lock)"; exit 1; }
+	@test -n "$$SIGN_ID" || { echo "set SIGN_ID to the hash of a codesigning identity with a team (AT-14)"; exit 1; }
 	fixture/FixtureApp/build.sh
 	cargo test --workspace --locked -- --ignored
 	cargo run -q -p clickwing-cli --locked -- $(DRIVER) fixture/scenarios/*.toml

@@ -38,6 +38,7 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
          version) echo '{{\"ok\":true,\"data\":{{\"version\":\"{}\"}}}}' ;;\n\
          status) echo '{{\"ok\":true,\"data\":{{\"permissions\":{{\"accessibility\":{{\"state\":\"granted\"}}}}}}}}' ;;\n\
          snapshot) echo '{{\"ok\":true,\"data\":{{\"snapshot_id\":\"s1\",\"window\":{{\"id\":\"w-1\",\"title\":\"Main\"}},\"complete\":true,\"tree\":{tree}}}}}' ;;\n\
+         list-apps) echo '{{\"ok\":true,\"data\":{{\"apps\":[]}}}}' ;;\n\
          *) echo \"$@\" >> \"$0.calls\"; echo '{{\"ok\":true,\"data\":{{}}}}' ;;\nesac\n",
         pinned_version()
     );
@@ -78,6 +79,7 @@ fn statuses(r: &ActResult) -> Vec<(&str, u8)> {
 #[test]
 fn consent_confirmation_denials_and_batches_follow_the_gate() {
     let dir = std::env::temp_dir().join(format!("clickwing-session-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
     let mut s = session(&dir);
     let calls = || fs::read_to_string(dir.join("stub.calls")).unwrap_or_default();
     s.begin_turn();

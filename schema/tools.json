@@ -1,0 +1,203 @@
+[
+  {
+    "name": "observe",
+    "description": "Read the current state of an app window as a text tree, or as an image when the tree is not enough.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "description": "App name. Omit for the frontmost app."
+        },
+        "root": {
+          "type": "string",
+          "description": "Ref of a region to expand, from an earlier tree."
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "tree",
+            "image"
+          ],
+          "default": "tree"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "act",
+    "description": "Run up to 8 steps in order. Returns each result and a fresh tree. Stops at the first step that fails, is refused or needs the person's confirmation.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "click",
+                  "double_click",
+                  "right_click",
+                  "type",
+                  "set_value",
+                  "press",
+                  "scroll",
+                  "select",
+                  "toggle",
+                  "expand",
+                  "collapse",
+                  "focus",
+                  "launch",
+                  "wait"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^@[a-z0-9]+:e[0-9]+$"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "key": {
+                "type": "string",
+                "description": "One key or chord, for example Enter or cmd+s."
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "down",
+                  "left",
+                  "right"
+                ]
+              },
+              "app": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Shown to the person as the model's words if confirmation is needed."
+              }
+            },
+            "required": [
+              "op"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "annotate",
+    "description": "Draw on the overlay to show the person something: outlines, arrows, labels or a checklist, each on a ref or at coordinates from 0 to 1,000 within the app's window. Display only: it changes nothing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "description": "App whose window the coordinates refer to. Omit for the frontmost app."
+        },
+        "shapes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "shape": {
+                "type": "string",
+                "enum": [
+                  "outline",
+                  "arrow",
+                  "label",
+                  "checklist",
+                  "clear"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^@[a-z0-9]+:e[0-9]+$"
+              },
+              "x": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 80
+                }
+              }
+            },
+            "required": [
+              "shape"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "shapes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "ask_user",
+    "description": "Ask the person a short question, with up to 4 choices. Returns the answer, or dismissed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "choices": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

@@ -159,6 +159,7 @@ fn only_refs_from_the_newest_snapshot_are_accepted() {
 #[test]
 fn slow_snapshot_line_is_private_and_holds_no_screen_content() {
     let dir = std::env::temp_dir().join(format!("clickwing-slowlog-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
     fs::create_dir_all(&dir).unwrap();
     let log = dir.join("latency.jsonl");
     let d = Driver {
@@ -200,6 +201,7 @@ fn list_apps_is_read_in_its_real_shape() {
 #[test]
 fn the_model_reads_whole_trees_capped_by_a_skeleton_and_the_re_read_reads_controls() {
     let dir = std::env::temp_dir().join(format!("clickwing-cap-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
     fs::create_dir_all(&dir).unwrap();
     let stub = dir.join("stub");
     // A full read is 7,000 tokens of text; the skeleton and the re-read are small. Calls are recorded.
@@ -229,7 +231,11 @@ fn the_model_reads_whole_trees_capped_by_a_skeleton_and_the_re_read_reads_contro
     );
     let _ = d.verify("@s1:e1");
     let calls = fs::read_to_string(dir.join("stub.calls")).unwrap();
-    let calls: Vec<&str> = calls.lines().collect();
+    // Under load a read can pass 1 second, and the slow-read log then calls list-apps.
+    let calls: Vec<&str> = calls
+        .lines()
+        .filter(|c| c.starts_with("snapshot"))
+        .collect();
     assert_eq!(
         calls,
         [
@@ -244,6 +250,7 @@ fn the_model_reads_whole_trees_capped_by_a_skeleton_and_the_re_read_reads_contro
 #[test]
 fn a_hung_driver_is_killed_with_its_children_and_never_retried() {
     let dir = std::env::temp_dir().join(format!("clickwing-hang-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
     fs::create_dir_all(&dir).unwrap();
     let stub = dir.join("stub");
     // Starts a child, as the real driver starts its helper, then hangs.
@@ -325,6 +332,7 @@ fn at06_relabelled_button_is_stale_and_nothing_is_clicked() {
         .unwrap()
         .to_path_buf();
     let tmp = std::env::temp_dir().join(format!("clickwing-at06-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp); // a reused PID must not find an old folder
     let home = tmp.join("driver");
     let bin = root.join(format!(
         "build/agent-desktop/v{}/aarch64/agent-desktop",

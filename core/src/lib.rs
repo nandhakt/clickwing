@@ -7,3 +7,5 @@ mod driver;
 pub mod policy;
 // The one door to the driver: every observe and act passes the gate here.
 pub mod session;
+// The socket the MCP bridge relays tool calls through: token and signature checked first.
+pub mod bridge_server;
