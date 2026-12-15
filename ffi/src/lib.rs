@@ -1,6 +1,7 @@
 //! The core as the Mac app sees it (spec: Architecture, "linked into the app through UniFFI").
 //! Types and calls only: every decision is made in the core.
 
+use clickwing_core::annotate::{Area, Place, Shape, ShapeKind};
 use clickwing_core::app::{self, App, Paths};
 use clickwing_core::engines::Status;
 use clickwing_core::session::{Facts, Shell};
@@ -68,6 +69,37 @@ pub struct AppSettings {
     pub panel_modifiers: u32,
 }
 
+#[uniffi::remote(Record)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Place {
+    Screen { area: Area },
+    Window { area: Area },
+}
+
+#[uniffi::remote(Enum)]
+pub enum ShapeKind {
+    Outline,
+    Arrow,
+    Label,
+    Checklist,
+}
+
+#[uniffi::remote(Record)]
+pub struct Shape {
+    pub kind: ShapeKind,
+    pub window: u32,
+    pub place: Place,
+    pub text: String,
+    pub items: Vec<String>,
+}
+
 #[derive(uniffi::Enum)]
 pub enum EngineState {
     Ready,
@@ -124,6 +156,9 @@ pub trait MacShell: Send + Sync {
     fn bring_forward(&self, app: String, element: Element) -> bool;
     fn ask(&self, question: String, choices: Vec<String>) -> Option<String>;
     fn progress(&self, line: String);
+    fn working(&self, app: String, window: Option<u32>);
+    fn preview(&self, window: u32, target: Area);
+    fn draw(&self, clear: bool, shapes: Vec<Shape>);
 }
 
 #[derive(Clone)]
@@ -166,6 +201,15 @@ impl Shell for Forward {
     }
     fn progress(&mut self, line: &str) {
         self.0.progress(line.into())
+    }
+    fn working(&mut self, app: &str, window: Option<u32>) {
+        self.0.working(app.into(), window)
+    }
+    fn preview(&mut self, window: u32, target: Area) {
+        self.0.preview(window, target)
+    }
+    fn draw(&mut self, clear: bool, shapes: &[Shape]) {
+        self.0.draw(clear, shapes.to_vec())
     }
 }
 

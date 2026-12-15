@@ -302,3 +302,17 @@ The maintainer replaced D18's app list (Safari, Chrome) with one rule. The spec'
 - **Development builds** are Debug builds. They accept a bridge that is not signed with ClickWing's team and say "Development build" in the menu. A Release build has no such exception.
 - **Checks:** AT-18 is a unit test and was run in the app: an app added to the file by hand, then a restart, gave the defaults and the notice. AT-01 was run through the panel on the build Mac: TextEdit opened, "hello" was typed, and the front app and the pointer position, sampled every 0.2 seconds, did not change. The model was a stand-in on loopback that asks for the steps a model would, so no plan or key was used. The other Swift tests cover the panel's states, the notice, stopping, saving, and that every control says its name to VoiceOver.
 - **Not checked:** bringing Safari forward from the menu bar app (D18) has nothing to start it until M14, so it moves there.
+
+## D24. M13: the overlay, the working indicator, `annotate` and Dry-run drawing (2026-12-16)
+
+`mac/ClickWing/Overlay/`, `Session::annotate`, and three calls on `Shell`: `working`, `preview` and `draw`.
+
+- **Drawing never calls the driver.** The core sends the window's number and the frames it already has from the last `observe`. The app finds where that window is now from the system's window list, which needs no permission, 20 times a second, so the outline follows a window that moves.
+- **The spec now says what `annotate` refuses:** a shape without the fields it needs, and an app that `observe` has not read in this turn. The second keeps a model from drawing on an app the gate has not allowed. The tool's schema is unchanged.
+- **Model shapes are clipped to their window** and lie under ClickWing's own windows: its panel is one level above the overlay, and Settings is cut out of the model's layer. A label near an edge moves inwards. Every model label starts with an AgentTag.
+- **Dry-run's outlines stay after the turn,** until the panel closes or the next turn starts. A turn can take a second, too short to look at them. The spec says so now.
+- **Until M15 the pill reads "Stop it from the menu bar",** because pressing Escape twice does nothing yet. M15 puts the spec's words back.
+- **Limits:** an outline is drawn where the window is even when another window covers it. A checklist shows its first 20 items. An element that moves inside its window, such as by scrolling, leaves its outline behind until the next step.
+- **The overlay is not in screen captures** (`sharingType = .none`, as the spec asks), so `make screenshots` draws it over a stand-in window.
+- **Checks:** AT-02 was run through the panel on the build Mac, with TextEdit open and the stand-in model of D23: the panel said "Would open TextEdit" and "Would type in TextEdit", TextEdit's text did not change, the overlay was still up after the turn and went when the panel closed. Where the outline falls was not read from the screen, because the overlay is not in captures; unit tests check the frame the core sends, and the app's tests check the drawing. One of them checks T12 pixel by pixel: no model shape reaches outside its window or over one of ClickWing's.
+- **AT-01 on a real engine:** run once through the panel on Claude Code, by the maintainer's leave. TextEdit opened and "hello" was typed in 6 seconds; the front app and the pointer did not change, and the panel named the model that answered.

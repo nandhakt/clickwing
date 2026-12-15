@@ -145,6 +145,7 @@ fn only_refs_from_the_newest_snapshot_are_accepted() {
         Newest {
             id: snap.id,
             app: "FixtureApp".into(),
+            window: "w-1".into(),
             facts,
         },
     );

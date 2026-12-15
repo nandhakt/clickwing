@@ -31,7 +31,7 @@ struct ModelTests {
         let core = FakeCore()
         core.refused = true
         let model = Model(core: core)
-        for view in [spoken(RequestView(model: model)), spoken(SettingsView(model: model, place: Place()))] {
+        for view in [spoken(RequestView(model: model)), spoken(SettingsView(model: model, place: SettingsPlace()))] {
             #expect(view.contains { $0.text.contains("Your settings were reset") })
         }
         model.change { _ in } // "Keep defaults"
@@ -76,7 +76,7 @@ struct ModelTests {
         let controls: Set<NSAccessibility.Role> = [.button, .textField, .checkBox, .radioButton, .popUpButton]
         var views = [spoken(RequestView(model: model))]
         for section in SettingsSection.allCases {
-            let place = Place()
+            let place = SettingsPlace()
             place.section = section
             views.append(spoken(SettingsView(model: model, place: place)))
         }

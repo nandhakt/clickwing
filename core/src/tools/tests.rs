@@ -71,6 +71,15 @@ fn at20_and_the_rest_of_validation() {
         "annotate",
         json!({"shapes": [{"shape": "label", "text": "x".repeat(81)}]}),
     );
+    for shape in [
+        json!({"shape": "outline"}),
+        json!({"shape": "outline", "x": 1, "y": 1}),
+        json!({"shape": "label", "ref": "@s1:e1"}),
+        json!({"shape": "label", "text": "t", "x": 1}),
+        json!({"shape": "checklist", "ref": "@s1:e1"}),
+    ] {
+        bad("annotate", json!({ "shapes": [shape] }));
+    }
     bad(
         "ask_user",
         json!({"question": "?", "choices": ["a", "b", "c", "d", "e"]}),

@@ -14,6 +14,7 @@ final class Model {
     }
 
     @ObservationIgnored let core: any CoreProtocol
+    let overlay: Overlay
     private(set) var settings: AppSettings
     private(set) var settingsRefused: Bool
     /// Why the last change was not saved.
@@ -33,8 +34,8 @@ final class Model {
     @ObservationIgnored var needsPerson: () -> Void = {}
     @ObservationIgnored var shortcutChanged: () -> Void = {}
 
-    init(core: any CoreProtocol) {
-        self.core = core
+    init(core: any CoreProtocol, overlay: Overlay = Overlay()) {
+        (self.core, self.overlay) = (core, overlay)
         settings = core.settings()
         settingsRefused = core.settingsRefused()
     }
@@ -82,6 +83,7 @@ final class Model {
         guard !text.isEmpty, !working else { return }
         (request, lines, answer, problem) = (text, [], nil, nil)
         working = true
+        overlay.begin()
         let core = core
         Task {
             let result = await Task.detached(priority: .userInitiated) {
@@ -89,6 +91,7 @@ final class Model {
             }.value
             reply(nil)
             (working, stopping) = (false, false)
+            overlay.end()
             switch result {
             case .success(let end) where end.isError: problem = end.text
             case .success(let end): answer = end
@@ -101,11 +104,18 @@ final class Model {
         guard working else { return }
         stopping = true
         core.stop()
+        overlay.clearModel()
         reply(nil)
     }
 
     func progress(_ line: String) {
         if lines.last != line { lines.append(line) }
+    }
+
+    func draw(clear: Bool, _ shapes: [Shape]) {
+        guard working, !stopping else { return }
+        if clear { overlay.clearModel() }
+        overlay.add(shapes)
     }
 
     func ask(_ question: Question) {

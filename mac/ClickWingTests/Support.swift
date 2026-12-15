@@ -1,4 +1,5 @@
 import SwiftUI
+import Testing
 @testable import ClickWing
 
 /// A core that answers as told and does nothing.
@@ -49,6 +50,19 @@ func window(_ view: some View, dark: Bool = false) -> NSWindow {
     window.setContentSize(host.fittingSize)
     host.layoutSubtreeIfNeeded()
     return window
+}
+
+/// What a view draws.
+@MainActor
+func picture(_ view: some View, dark: Bool = false) throws -> NSBitmapImageRep {
+    let window = window(view, dark: dark)
+    RunLoop.main.run(until: .now + 0.3)
+    let host = try #require(window.contentView)
+    window.setContentSize(host.fittingSize)
+    host.layoutSubtreeIfNeeded()
+    let picture = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: picture)
+    return picture
 }
 
 /// What VoiceOver is given: every element under a view, with its role and what is read.

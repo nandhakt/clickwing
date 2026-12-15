@@ -12,6 +12,8 @@ struct Scripted {
     rich: bool,
     forward: bool,
     said: Vec<String>,
+    /// What the overlay was told, in order.
+    drew: Vec<String>,
     /// Frontmost answers still to give, then "test.editor".
     fronts: RefCell<Vec<&'static str>>,
 }
@@ -61,6 +63,23 @@ impl Shell for Scripted {
     fn progress(&mut self, line: &str) {
         self.said.push(line.into());
     }
+    fn working(&mut self, app: &str, window: Option<u32>) {
+        let line = format!("working {app} {window:?}");
+        if self.drew.last() != Some(&line) {
+            self.drew.push(line);
+        }
+    }
+    fn preview(&mut self, window: u32, a: Area) {
+        let Area { x, y, .. } = a;
+        self.drew.push(format!("target {window} at {x},{y}"));
+    }
+    fn draw(&mut self, clear: bool, shapes: &[Shape]) {
+        self.drew.push(format!("draw clear={clear}"));
+        for s in shapes {
+            let words = format!("{:?} {:?}", s.text, s.items);
+            self.drew.push(format!("{:?} {} {words}", s.kind, s.window));
+        }
+    }
     fn frontmost(&self) -> Option<String> {
         Some(
             self.fronts
@@ -78,7 +97,7 @@ impl Shell for Scripted {
 /// something else when `stub.mangle` exists. `stub.windowless` makes the next `list-windows`
 /// answer none.
 fn session(dir: &std::path::Path) -> Session<Scripted> {
-    let tree = r#"{"role":"window","children":[{"role":"button","name":"Save","ref_id":"@s1:e1"},{"role":"sheet","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]},{"role":"webarea","children":[{"role":"textfield","name":"Message","ref_id":"@s1:e3","states":["focused"],"value":"'"$(cat "$0.value" 2>/dev/null)"'"}]}]}"#;
+    let tree = r#"{"role":"window","children":[{"role":"button","name":"Save","ref_id":"@s1:e1","bounds":{"x":10,"y":20,"width":30,"height":40}},{"role":"sheet","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]},{"role":"webarea","children":[{"role":"textfield","name":"Message","ref_id":"@s1:e3","states":["focused"],"value":"'"$(cat "$0.value" 2>/dev/null)"'"}]}]}"#;
     let script = format!(
         "#!/bin/sh\ncase \"$1\" in\n\
          version) echo '{{\"ok\":true,\"data\":{{\"version\":\"{}\"}}}}' ;;\n\
@@ -104,6 +123,7 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
         rich: false,
         forward: false,
         said: vec![],
+        drew: vec![],
         fronts: RefCell::new(vec![]),
     };
     let s = Session::new(
@@ -515,6 +535,55 @@ fn dry_run_does_nothing_stop_needs_no_lock_and_the_log_holds_no_screen_content()
         assert!(!log.contains(secret), "{secret} in the log");
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_overlay_shows_where_the_turn_is_dry_run_targets_and_the_models_shapes() {
+    let dir = std::env::temp_dir().join(format!("clickwing-overlay-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    let mut s = session(&dir);
+    s.begin_turn();
+    let here =
+        json!({"app": "Fixture", "shapes": [{"shape": "label", "text": "Hi", "x": 500, "y": 0}]});
+    let why = s.annotate(&here).unwrap_err();
+    assert_eq!(why, "annotate: observe the app before drawing on it");
+
+    s.observe("Fixture", None).unwrap();
+    s.dry_run = true;
+    s.act(&[click("@s1:e1")]);
+    s.dry_run = false;
+    s.annotate(&here).unwrap();
+    // A clear drops what came before it in the same call, and the words are cleaned.
+    let shapes = json!({"shapes": [
+        {"shape": "arrow", "ref": "@s1:e1"},
+        {"shape": "clear"},
+        {"shape": "checklist", "ref": "@s1:e1", "text": "To\u{202e}do", "items": ["a\nb"]},
+    ]});
+    s.annotate(&shapes).unwrap();
+    let expected = [
+        "working Fixture None",
+        "working Fixture Some(1)",
+        "target 1 at 10,20",
+        "working Fixture Some(1)",
+        "draw clear=false",
+        r#"Label 1 "Hi" []"#,
+        "draw clear=true",
+        r#"Checklist 1 "Todo" ["ab"]"#,
+    ];
+    assert_eq!(s.shell.drew, expected);
+
+    // Nothing is drawn by a call that is invalid, or once the turn is stopped.
+    let gone = json!({"shapes": [{"shape": "clear"}, {"shape": "outline", "ref": "@s9:e1"}]});
+    assert!(s.annotate(&gone).unwrap_err().contains("shapes[1]"));
+    let twenty = json!({"shapes": vec![json!({"shape": "arrow", "ref": "@s1:e1"}); 20]});
+    s.annotate(&twenty).unwrap();
+    s.annotate(&twenty).unwrap();
+    assert!(s.annotate(&twenty).unwrap_err().contains("at most 50"));
+    let drawn = s.shell.drew.len();
+    s.stop.store(true, Ordering::SeqCst);
+    assert_eq!(s.annotate(&here).unwrap_err(), "Stopped.");
+    assert_eq!(s.shell.drew.len(), drawn);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

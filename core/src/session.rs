@@ -4,7 +4,7 @@
 //! confirmation are asked through the shell; the driver wrapper then re-reads the target
 //! (gate step 5) and runs it. Nothing else in the crate can reach the driver.
 
-use crate::annotate::Overlay;
+use crate::annotate::{Area, MAX_ON_SCREEN, Overlay, Place, Shape, ShapeKind};
 use crate::driver::{Driver, DriverError, Step};
 pub use crate::driver::{Facts, Snapshot};
 use crate::log::{ActionLog, now_ms};
@@ -52,6 +52,12 @@ pub trait Shell {
     fn ask(&mut self, question: &str, choices: &[String]) -> Option<String>;
     /// One line for the request panel, such as "Reading Mail". Shown, never kept.
     fn progress(&mut self, _line: &str) {}
+    /// The app the turn is in, and its window once it has been read: the working indicator.
+    fn working(&mut self, _app: &str, _window: Option<u32>) {}
+    /// Dry-run: outline what this step would have acted on.
+    fn preview(&mut self, _window: u32, _target: Area) {}
+    /// `annotate`: remove the model's shapes first if `clear`, then add these.
+    fn draw(&mut self, _clear: bool, _shapes: &[Shape]) {}
 }
 
 /// One step as the tool contract's `act` gives it, already validated against the schema.
@@ -188,10 +194,72 @@ impl<S: Shell> Session<S> {
         answer
     }
 
-    /// `annotate`, by shape kind: false means `invalid` and nothing is drawn. Drawing is the
-    /// shell's (M13); a shape's ref must come from its app's newest tree.
-    pub fn annotate(&mut self, kinds: &[&str], refs: &[&str]) -> bool {
-        refs.iter().all(|r| self.driver.facts(r).is_some()) && self.overlay.add(kinds)
+    /// `annotate`, with arguments that `tools::validate` has passed. Err is why it is `invalid`,
+    /// and then nothing is drawn. Every shape belongs to a window this turn has read, so the
+    /// gate has allowed its app, and drawing never calls the driver to find a window.
+    pub fn annotate(&mut self, args: &Value) -> Result<(), String> {
+        self.turn_left()?;
+        let shapes: Vec<&Value> = args["shapes"].as_array().into_iter().flatten().collect();
+        let by_place = |s: &&&Value| s["shape"] != "clear" && s["ref"].is_null();
+        let mut window = None;
+        if shapes.iter().any(|s| by_place(&s)) {
+            let app = args["app"].as_str().map(str::to_string);
+            let app = app.or_else(|| self.frontmost_app());
+            window = app.and_then(|a| self.driver.window(&a));
+        }
+        let (mut clear, mut drawn) = (false, Vec::new());
+        for (i, s) in shapes.iter().enumerate() {
+            let kind = match s["shape"].as_str() {
+                Some("outline") => ShapeKind::Outline,
+                Some("arrow") => ShapeKind::Arrow,
+                Some("label") => ShapeKind::Label,
+                Some("checklist") => ShapeKind::Checklist,
+                _ => {
+                    clear = true;
+                    drawn.clear();
+                    continue;
+                }
+            };
+            let at = match s["ref"].as_str() {
+                Some(r) => self.driver.facts(r).and_then(|(app, f)| {
+                    let area = f.frame?.into();
+                    Some((self.driver.window(app)?, Place::Screen { area }))
+                }),
+                None => window.map(|w| {
+                    let part = |k: &str| s[k].as_f64().unwrap_or(0.0) / 1000.0;
+                    let area = [part("x"), part("y"), part("width"), part("height")].into();
+                    (w, Place::Window { area })
+                }),
+            };
+            let Some((window, place)) = at else {
+                return Err(match s["ref"].as_str() {
+                    Some(_) => format!("annotate.shapes[{i}]: the ref is not in the newest tree"),
+                    None => "annotate: observe the app before drawing on it".into(),
+                });
+            };
+            let items = s["items"].as_array().into_iter().flatten();
+            drawn.push(Shape {
+                kind,
+                window,
+                place,
+                text: clean(s["text"].as_str().unwrap_or("")),
+                items: items.filter_map(Value::as_str).map(clean).collect(),
+            });
+        }
+        let kinds: Vec<&str> = shapes.iter().filter_map(|s| s["shape"].as_str()).collect();
+        if !self.overlay.add(&kinds) {
+            return Err(format!(
+                "annotate: at most {MAX_ON_SCREEN} shapes on screen; clear some first"
+            ));
+        }
+        self.shell.draw(clear, &drawn);
+        Ok(())
+    }
+
+    /// Tells the shell where the turn is now.
+    fn working(&mut self, app: &str) {
+        let window = self.driver.window(app);
+        self.shell.working(&shown(app), window);
     }
 
     /// The name of the frontmost app, for `observe` without an app.
@@ -236,6 +304,7 @@ impl<S: Shell> Session<S> {
             key: None,
         };
         self.decide(&action, &target, false)?;
+        self.working(app);
         self.shell.progress(&format!("Reading {}", shown(app)));
         let snap = self.driver.snapshot(app, root).map_err(|e| match e {
             DriverError::Stale { .. } => plain(Status::Stale),
@@ -244,6 +313,7 @@ impl<S: Shell> Session<S> {
                 ..plain(Status::DriverError)
             },
         })?;
+        self.working(app);
         self.read(&target.bundle_id);
         Ok(snap)
     }
@@ -278,6 +348,9 @@ impl<S: Shell> Session<S> {
             && let Some(app) = last_app
         {
             tree = self.driver.snapshot(&app, None).ok();
+        }
+        if let Some(t) = &tree {
+            self.working(&t.app);
         }
         if let Some(t) = &tree
             && let Some((bundle, _)) = self.shell.identify(&t.app)
@@ -339,8 +412,17 @@ impl<S: Shell> Session<S> {
             Ok(d) => d,
             Err(refused) => return (refused, None, Some(app)),
         };
+        self.working(&app);
         if self.dry_run {
             self.count();
+            let on = match &r.target {
+                Some(t) => self.driver.facts(t).map(|(_, f)| f),
+                None => self.driver.focused(&app), // where a key would go
+            };
+            let area = on.and_then(|f| f.frame);
+            if let (Some(window), Some(area)) = (self.driver.window(&app), area) {
+                self.shell.preview(window, area.into());
+            }
             let previewed = StepResult {
                 tier,
                 rule,
@@ -711,12 +793,18 @@ impl<S: Shell> Session<S> {
     }
 }
 
+/// Text from the model or the screen without control or bidi characters.
+fn clean(text: &str) -> String {
+    let keep = |c: &char| !c.is_control() && !is_format(*c);
+    text.chars().filter(keep).collect()
+}
+
 /// Text from the screen or the model, for one line in the request panel: no control or bidi
 /// characters, and short.
 fn shown(text: &str) -> String {
-    let clean = text.chars().filter(|c| !c.is_control() && !is_format(*c));
-    let mut short: String = clean.clone().take(40).collect();
-    if clean.count() > 40 {
+    let clean = clean(text);
+    let mut short: String = clean.chars().take(40).collect();
+    if clean.chars().count() > 40 {
         short.push('…');
     }
     short

@@ -1,5 +1,53 @@
-//! The limits on `annotate` (spec: `annotate` and `ask_user`). Drawing is the shell's (M13);
-//! the core counts what is on screen and refuses a call that would go past a limit.
+//! What `annotate` draws, and its limits (spec: `annotate` and `ask_user`). Drawing is the
+//! shell's; the core counts what is on screen and refuses a call that would go past a limit.
+
+/// A rectangle, from its top left corner.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl From<[f64; 4]> for Area {
+    fn from([x, y, width, height]: [f64; 4]) -> Self {
+        Area {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+/// Where a shape goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    /// On an element: screen points.
+    Screen { area: Area },
+    /// Part of the window, each number from 0 to 1.
+    Window { area: Area },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeKind {
+    Outline,
+    Arrow,
+    Label,
+    Checklist,
+}
+
+/// One shape from the model. Its words are the model's: drawn in purple, with an AgentTag.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shape {
+    pub kind: ShapeKind,
+    /// The window it belongs to, by the system's number. It is drawn inside that window only.
+    pub window: u32,
+    pub place: Place,
+    pub text: String,
+    pub items: Vec<String>,
+}
 
 pub const MAX_SHAPES_PER_CALL: usize = 20;
 pub const MAX_ON_SCREEN: usize = 50;

@@ -38,17 +38,10 @@ impl<S: Shell + Send + 'static> Tools for SessionTools<S> {
         match name {
             "observe" => observe(&mut s, args),
             "act" => act(&mut s, args),
-            "annotate" => {
-                let shapes = args["shapes"].as_array().into_iter().flatten();
-                let kinds: Vec<&str> = shapes.clone().filter_map(|x| x["shape"].as_str()).collect();
-                let refs: Vec<&str> = shapes.filter_map(|x| x["ref"].as_str()).collect();
-                let status = if s.annotate(&kinds, &refs) {
-                    "executed"
-                } else {
-                    "invalid"
-                };
-                json!({ "status": status })
-            }
+            "annotate" => match s.annotate(args) {
+                Ok(()) => json!({ "status": "executed" }),
+                Err(why) => json!({ "status": "invalid", "error": why }),
+            },
             _ => {
                 let choices: Vec<String> = strings(&args["choices"]);
                 match s.ask(args["question"].as_str().unwrap_or(""), &choices) {
@@ -183,6 +176,26 @@ pub fn validate(name: &str, args: &Value) -> Result<(), String> {
                 "act.steps[{i}].key: not an allowed key; use one key or chord, for example \
                  Enter or cmd+s"
             ));
+        }
+    }
+    for (i, shape) in args["shapes"].as_array().into_iter().flatten().enumerate() {
+        let kind = shape["shape"].as_str().unwrap_or("");
+        let mut needs: Vec<&str> = match kind {
+            "label" => vec!["text"],
+            "checklist" => vec!["items"],
+            _ => vec![],
+        };
+        if shape.get("ref").is_none() {
+            match kind {
+                "clear" => {}
+                "outline" => needs.extend(["x", "y", "width", "height"]),
+                _ => needs.extend(["x", "y"]),
+            }
+        }
+        if let Some(k) = needs.iter().find(|k| shape.get(**k).is_none()) {
+            let place = ["x", "y", "width", "height"].contains(k);
+            let or = if place { ", or a ref" } else { "" };
+            return Err(format!("annotate.shapes[{i}]: {kind} needs {k}{or}"));
         }
     }
     Ok(())

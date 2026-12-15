@@ -174,6 +174,8 @@ impl Step {
 struct Newest {
     id: String,
     app: String,
+    /// The driver's window ID (`w-<n>`).
+    window: String,
     facts: HashMap<String, Facts>,
 }
 
@@ -241,6 +243,7 @@ impl Driver {
         }
         let started = Instant::now();
         let mut data = self.run(&snapshot_args(app, root, View::Full), None)?;
+        let window = data["window"]["id"].as_str().unwrap_or("").to_string();
         if tokens(&data["tree"]) > MAX_TREE_TOKENS {
             data = self.run(&snapshot_args(app, root, View::Skeleton), None)?;
         }
@@ -256,6 +259,7 @@ impl Driver {
                 let n = Newest {
                     id: snap.id.clone(),
                     app: app.to_string(),
+                    window,
                     facts,
                 };
                 self.newest.insert(app.to_string(), n);
@@ -275,6 +279,13 @@ impl Driver {
 
     pub fn facts(&self, target: &str) -> Option<(&str, &Facts)> {
         self.current(target).ok()
+    }
+
+    /// The window in an app's newest snapshot, by the system's number (`w-<n>`). None until
+    /// the app has been read in this turn.
+    pub fn window(&self, app: &str) -> Option<u32> {
+        let id = &self.newest.get(app)?.window;
+        id.strip_prefix("w-")?.parse().ok()
     }
 
     /// The focused element in an app's newest snapshot: what a key press lands on.

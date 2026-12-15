@@ -11,15 +11,8 @@ struct Screenshots {
 
     private func shoot(_ name: String, _ view: some View) async throws {
         for dark in [false, true] {
-            let window = window(view, dark: dark)
-            try await Task.sleep(for: .milliseconds(300))
-            guard let host = window.contentView else { return }
-            window.setContentSize(host.fittingSize)
-            host.layoutSubtreeIfNeeded()
-            let picture = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: picture)
             let file = folder.appending(path: "\(name)-\(dark ? "dark" : "light").png")
-            try #require(picture.representation(using: .png, properties: [:])).write(to: file)
+            try #require(picture(view, dark: dark).representation(using: .png, properties: [:])).write(to: file)
         }
     }
 
@@ -63,13 +56,48 @@ struct Screenshots {
         try await shoot("panel-6-settings-reset", RequestView(model: model { $0.refused = true }))
     }
 
+    /// The overlay over a stand-in for an app's window. The real one never appears in a picture
+    /// of the screen.
+    @Test func overlay() async throws {
+        let screen = CGRect(x: 0, y: 0, width: 900, height: 560)
+        let frame = CGRect(x: 130, y: 110, width: 640, height: 400)
+        func element(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> Place {
+            .screen(area: Area(x: frame.minX + x, y: frame.minY + y, width: width, height: height))
+        }
+        func shot(_ name: String, _ draw: (Overlay) -> Void) async throws {
+            let overlay = Overlay { _ in frame }
+            overlay.begin()
+            overlay.work(in: "Notes", window: 1)
+            draw(overlay)
+            try await shoot("overlay-\(name)", ZStack(alignment: .topLeading) {
+                RK.color.bgTrack
+                StandIn().frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
+                OverlayView(overlay: overlay, screen: screen, visible: screen.insetBy(dx: 0, dy: 24), isMain: true)
+            }.frame(width: screen.width, height: screen.height))
+        }
+        try await shot("1-working") { _ in }
+        try await shot("2-dry-run") {
+            $0.target(CGRect(x: frame.minX + 24, y: frame.minY + 68, width: 592, height: 40), in: 1)
+            $0.target(CGRect(x: frame.minX + 557, y: frame.minY + 344, width: 59, height: 32), in: 1)
+            $0.end()
+        }
+        try await shot("3-model") {
+            $0.add([
+                Shape(kind: .outline, window: 1, place: element(24, 68, 592, 40), text: "The title goes here", items: []),
+                Shape(kind: .arrow, window: 1, place: element(557, 344, 59, 32), text: "Then press Save", items: []),
+                Shape(kind: .label, window: 1, place: .window(area: Area(x: 0.04, y: 0.31, width: 0, height: 0)), text: "Write the note in this box", items: []),
+                Shape(kind: .checklist, window: 1, place: element(24, 190, 0, 0), text: "To do", items: ["Give it a title", "Write the note", "Save it"]),
+            ])
+        }
+    }
+
     @Test func settings() async throws {
         let apps = [
             AppEntry(name: "TextEdit", bundleId: "com.apple.TextEdit", teamId: "Apple"),
             AppEntry(name: "Notes", bundleId: "com.apple.Notes", teamId: "Apple"),
         ]
         func show(_ name: String, _ section: SettingsSection, _ change: (FakeCore) -> Void = { _ in }) async throws {
-            let place = Place()
+            let place = SettingsPlace()
             place.section = section
             try await shoot("settings-\(name)", SettingsView(model: model(change), place: place))
         }
@@ -98,5 +126,20 @@ struct Screenshots {
             try await shoot("settings-\(name)", Card { EngineDetails(model: m) }
                 .padding(RK.space.s16).frame(width: Metrics.panelWidth).background(RK.color.bg))
         }
+    }
+}
+
+/// Any app's window, with a field and a button.
+private struct StandIn: View {
+    var body: some View {
+        VStack(alignment: .trailing, spacing: RK.space.s16) {
+            Text("New note").type(RK.type.sectionHeading).foregroundStyle(RK.color.title).frame(maxWidth: .infinity, alignment: .leading)
+            TextBox(label: "Title", text: .constant(""), placeholder: "Title")
+            Spacer()
+            Button("Save") {}.buttonStyle(.rkSecondary)
+        }
+        .padding(RK.space.s24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .surface(RK.color.bg, border: RK.color.lineStrong, radius: RK.radius.card)
     }
 }

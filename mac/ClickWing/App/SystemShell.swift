@@ -64,4 +64,7 @@ final class SystemShell: MacShell, @unchecked Sendable {
     }
 
     func progress(line: String) { onMain { self.model?.progress(line) } }
+    func working(app: String, window: UInt32?) { onMain { self.model?.overlay.work(in: app, window: window) } }
+    func preview(window: UInt32, target: Area) { onMain { self.model?.overlay.target(target.rect, in: window) } }
+    func draw(clear: Bool, shapes: [Shape]) { onMain { self.model?.draw(clear: clear, shapes) } }
 }

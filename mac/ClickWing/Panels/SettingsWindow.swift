@@ -12,7 +12,7 @@ enum SettingsSection: String, CaseIterable {
 @MainActor
 final class SettingsWindow {
     private let model: Model
-    private let place = Place()
+    private let place = SettingsPlace()
     private var window: NSWindow?
 
     init(model: Model) { self.model = model }
@@ -37,13 +37,13 @@ final class SettingsWindow {
 
 /// Which section is open.
 @MainActor @Observable
-final class Place {
+final class SettingsPlace {
     var section = SettingsSection.engine
 }
 
 struct SettingsView: View {
     let model: Model
-    @Bindable var place: Place
+    @Bindable var place: SettingsPlace
 
     var body: some View {
         HStack(alignment: .top, spacing: RK.space.s24) {

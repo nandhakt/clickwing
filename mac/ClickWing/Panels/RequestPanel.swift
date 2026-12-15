@@ -10,7 +10,7 @@ final class RequestPanel: NSPanel {
         super.init(
             contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
             backing: .buffered, defer: true)
-        level = .floating
+        level = OverlayWindows.above
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         (isOpaque, backgroundColor, hasShadow) = (false, .clear, true)
         (hidesOnDeactivate, isReleasedWhenClosed, isMovableByWindowBackground) = (false, false, true)
@@ -29,6 +29,12 @@ final class RequestPanel: NSPanel {
         var new = new
         if isVisible { new.origin.y = frame.maxY - new.height }
         super.setFrame(new, display: display)
+    }
+
+    /// Closing it puts away what Dry-run left on screen.
+    override func close() {
+        super.close()
+        model.overlay.clearTargets()
     }
 
     func show() {

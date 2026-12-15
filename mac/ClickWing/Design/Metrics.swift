@@ -10,6 +10,11 @@ enum Metrics {
     static let actionIcon: CGFloat = 16
     static let tooltipDelay = Duration.milliseconds(500)
 
+    // Overlay
+    static let arrowLength: CGFloat = 44
+    static let arrowHead: CGFloat = 10
+    static let overlayLabelWidth: CGFloat = 320
+
     // Windows
     static let tabsWidth: CGFloat = 212
     static let panelWidth: CGFloat = 560

@@ -67,7 +67,7 @@ core/                   Rust crate clickwing-core: src/app.rs is what the Mac ap
                         src/tools.rs validates each tool call and hands it to the session (M9)
 bridge/                 Rust binary clickwing-mcp: relays Claude Code's MCP messages to the socket, no logic (M7)
 ffi/                    Rust crate clickwing-ffi: the UniFFI layer between core/ and mac/, no logic (M12)
-mac/                    the Xcode project, ClickWing.app (M12): App/ (menu bar, the shell the core calls), Panels/, Design/
+mac/                    the Xcode project, ClickWing.app (M12): App/ (menu bar, the shell the core calls), Panels/, Overlay/ (M13), Design/
                         (Tokens.swift is generated; Metrics.swift holds ClickWing's own layout), ClickWingTests/
 cli/                    test only: clickwing-cli, the scripted shell that runs fixture/scenarios/ (M6) and fixture/tasks/ (M9)
 scripts/                check-driver-door.sh: rule 1; check-design.sh: rule 6, with check-contrast; gen-tokens writes Tokens.swift and the colours
@@ -120,7 +120,8 @@ read -rs KEY && printf %s "$KEY" | cargo run -q -p clickwing-cli -- --store-key 
 | M10 API-key and Ollama engines, keys in Keychain | Done. AT-24 passes on the build Mac. AT-03 on Anthropic: 10 of 10 with `claude-sonnet-5-5`. Local models are Experimental and off by default: AT-03 on Ollama was run and reported, not passed (`DECISIONS.md`, D21) |
 | M11 Conformance check and per-turn limits | Done. AT-16 and AT-20 pass (`DECISIONS.md`, D22) |
 | M12 Menu bar, request panel, settings | Done. AT-01 (through the panel, with a stand-in model) and AT-18 pass on the build Mac (`DECISIONS.md`, D23). Until M14 the panels that ask do not exist, so an app must be allowed in Settings first and a step that needs confirmation is refused |
-| M13 to M23 | Not started. M8 was removed with Codex |
+| M13 Overlay, working indicator, `annotate`, Dry-run drawing | Done. AT-02 passes on the build Mac, with a stand-in model (`DECISIONS.md`, D24). The pill names the menu bar's Stop until M15 adds the double Escape |
+| M14 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 

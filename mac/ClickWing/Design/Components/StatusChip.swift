@@ -27,9 +27,11 @@ struct StatusChip: View {
 /// DESIGN.md, AgentTag: marks what the model wrote. The only use of purple.
 struct AgentTag: View {
     var text = "AI"
+    /// On the overlay, where a long text wraps at this width.
+    var width: CGFloat?
 
     var body: some View {
-        Chip(text: text, ink: RK.color.purpleInk) {
+        Chip(text: text, ink: RK.color.purpleInk, width: width) {
             Rectangle().fill(RK.color.purpleInk)
                 .frame(width: Metrics.chipDot, height: Metrics.chipDot)
                 .rotationEffect(.degrees(45))
@@ -41,12 +43,18 @@ struct AgentTag: View {
 private struct Chip<Mark: View>: View {
     let text: String
     let ink: Color
+    var width: CGFloat?
     @ViewBuilder let mark: Mark
 
     var body: some View {
         HStack(spacing: RK.space.s6) {
             mark.accessibilityHidden(true)
-            Text(text).type(RK.type.chip).foregroundStyle(ink).fixedSize()
+            if let width {
+                Text(text).type(RK.type.chip).foregroundStyle(ink).frame(maxWidth: width, alignment: .leading)
+                    .fixedSize()
+            } else {
+                Text(text).type(RK.type.chip).foregroundStyle(ink).fixedSize()
+            }
         }
         .padding(.vertical, Metrics.chipPadding)
         .padding(.horizontal, RK.space.s8)

@@ -252,7 +252,7 @@ Reaching 40 actions or 120 seconds, or a second refusal by the person, ends the 
 
 ### Dry-run
 
-In Dry-run the gate runs every check, draws each target on the overlay and executes nothing. Step results read `previewed`.
+In Dry-run the gate runs every check, draws each target on the overlay and executes nothing. Step results read `previewed`. A step without a target, such as `key`, outlines the focused element. The outlines stay after the turn, so the person can look at them, until the request panel closes or the next turn starts.
 
 ## Desktop control
 
@@ -535,7 +535,7 @@ Result:
 
 ### `annotate` and `ask_user`
 
-- `annotate` takes a list of shapes (`outline`, `arrow`, `label`, `checklist`, `clear`), each tied to a ref or to coordinates from 0 to 1,000 within the target window. Label text is capped at 80 characters. At most 20 shapes per call and 50 on screen at once: a call past either limit returns `invalid` and draws nothing. A `clear` removes everything drawn before it, and the count when the call ends is the one checked. Drawings use one fixed style, cannot overlap trusted panels and are cleared when the turn ends.
+- `annotate` takes a list of shapes (`outline`, `arrow`, `label`, `checklist`, `clear`), each tied to a ref or to coordinates from 0 to 1,000 within the target window. Label text is capped at 80 characters. At most 20 shapes per call and 50 on screen at once: a call past either limit returns `invalid` and draws nothing. A `clear` removes everything drawn before it, and the count when the call ends is the one checked. Drawings use one fixed style, cannot overlap trusted panels and are cleared when the turn ends. A `label` needs `text` and a `checklist` needs `items`; without a ref, an `outline` needs `x`, `y`, `width` and `height`, and the others `x` and `y`. An app can be drawn on only after `observe` has read it in this turn, and a drawing never leaves the window it belongs to. A call that breaks one of these returns `invalid` with the reason and draws nothing.
 - `ask_user` takes a question of up to 300 characters and up to 4 choices. It returns `{ "answer": "..." }` or `{ "status": "dismissed" }`, and pauses the turn clock while it waits. `annotate` returns `{ "status": "executed" }` or `invalid`.
 
 ```json
