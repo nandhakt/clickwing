@@ -60,9 +60,12 @@ impl Tools for Recorder {
         self.0.lock().unwrap().push((name.into(), args.clone()));
         json!({"status": "executed"})
     }
+    fn turn_left(&mut self) -> Result<Duration, String> {
+        Ok(Duration::from_secs(60))
+    }
 }
 
-fn engine(api: Api, url: String, tools: Recorder) -> ApiEngine<Recorder> {
+fn engine<T: Tools>(api: Api, url: String, tools: T) -> ApiEngine<T> {
     let cfg = ApiConfig {
         api,
         base_url: url,
@@ -494,4 +497,50 @@ fn a_local_server_that_might_shorten_the_prompt_is_not_sent_one_that_may_not_fit
     let mut e = engine(Api::OpenAi, url, Recorder::default());
     assert!(why(e.send_turn(&"word ".repeat(13_000))).contains("no longer fits"));
     assert_eq!(seen.lock().unwrap().len(), 2, "nothing reached the model");
+}
+
+/// A turn that is over after this many calls, or at this time.
+struct Limited(usize, std::time::Instant);
+
+impl Tools for Limited {
+    fn call(&mut self, _: &str, _: &Value) -> Value {
+        self.0 -= 1;
+        json!({"status": "executed"})
+    }
+    fn turn_left(&mut self) -> Result<Duration, String> {
+        let left = self.1.saturating_duration_since(std::time::Instant::now());
+        match (self.0, left.is_zero()) {
+            (0, _) => Err("calls".into()),
+            (_, true) => Err("time".into()),
+            _ => Ok(left),
+        }
+    }
+}
+
+#[test]
+fn at16_a_limit_ends_the_turn_and_the_model_is_not_called_again() {
+    use std::time::Instant;
+    let in_secs = |n| Instant::now() + Duration::from_secs(n);
+    let show = || (200, shown(262_144));
+    // A model that would go on for ever: the turn ends right after the last call allowed.
+    let on = |n| ollama(n, 20, true);
+    let (url, seen) = server(vec![show(), on(1000), on(1100), on(1200), on(1300)]);
+    let mut e = engine(OLLAMA, url, Limited(2, in_secs(60)));
+    let end = e.send_turn("go on").unwrap();
+    assert_eq!((end.answer.as_str(), end.is_error), ("calls", true));
+    assert_eq!(end.tools_used.len(), 2);
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        3,
+        "one look and two model calls"
+    );
+
+    // A model that does not answer: the request is dropped when the time is up.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", silent.local_addr().unwrap());
+    let mut e = engine(Api::Anthropic, url, Limited(9, in_secs(1)));
+    let start = Instant::now();
+    let end = e.send_turn("hello").unwrap();
+    assert_eq!((end.answer.as_str(), end.is_error), ("time", true));
+    assert!(start.elapsed() < Duration::from_secs(5));
 }

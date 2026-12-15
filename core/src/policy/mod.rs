@@ -13,8 +13,8 @@ use std::sync::LazyLock;
 use toml::{Table, Value};
 use unicode_normalization::UnicodeNormalization;
 
-const MAX_ACTIONS: u32 = 40;
-const MAX_IDLE_SECS: u32 = 120;
+pub(crate) const MAX_ACTIONS: u32 = 40;
+pub(crate) const MAX_IDLE_SECS: u32 = 120;
 const MAX_PER_SECOND: u32 = 10;
 
 static CONSEQUENTIAL: LazyLock<Table> =

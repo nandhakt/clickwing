@@ -391,3 +391,68 @@ fn a_web_field_is_set_in_background_and_typed_in_front_only_if_that_fails() {
     assert_eq!(calls(), before + "set-value @s1:e3 --stdin\n");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn at16_a_turn_is_over_at_40_actions_or_120_seconds_and_an_answer_restarts_the_clock() {
+    let dir = std::env::temp_dir().join(format!("clickwing-limits-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    let mut s = session(&dir);
+    let over = |s: &Session<Scripted>| s.turn_left().unwrap_err();
+    let ago = |secs| Instant::now() - Duration::from_secs(secs);
+    s.begin_turn();
+    s.last_input = ago(100);
+    assert!(s.turn_left().unwrap() <= Duration::from_secs(20));
+
+    // Consent, then a confirmation: each answer starts the clock again.
+    s.observe("Fixture", None).unwrap();
+    assert!(s.turn_left().unwrap() > Duration::from_secs(100), "consent");
+    s.last_input = ago(100);
+    s.act(&[click("@s1:e2")]);
+    assert!(s.turn_left().unwrap() > Duration::from_secs(100), "confirm");
+
+    s.last_input = ago(120);
+    assert!(over(&s).contains("120 seconds"));
+    assert_eq!(statuses(&s.act(&[click("@s1:e1")])), [("limit", 0)]);
+
+    s.begin_turn();
+    s.turn.actions = 39;
+    s.observe("Fixture", None).unwrap();
+    assert!(s.turn_left().is_ok());
+    s.act(&[click("@s1:e1")]);
+    assert!(over(&s).contains("40 actions"));
+
+    // Two refusals, then a stop by the person.
+    s.begin_turn();
+    s.observe("Fixture", None).unwrap();
+    s.act(&[click("@s1:e2")]);
+    assert!(s.turn_left().is_ok());
+    s.act(&[click("@s1:e2")]);
+    assert!(over(&s).contains("no twice"));
+    s.begin_turn();
+    s.abort();
+    assert_eq!(over(&s), "Stopped.");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn at20_an_extra_field_is_invalid_and_nothing_runs() {
+    use crate::bridge_server::Tools;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+    let dir = std::env::temp_dir().join(format!("clickwing-at20-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    let mut tools = crate::tools::SessionTools(Arc::new(Mutex::new(session(&dir))));
+    tools.0.lock().unwrap().begin_turn();
+    tools.call("observe", &json!({"app": "Fixture"}));
+    let step = json!({"op": "click", "ref": "@s1:e1"});
+    let r = tools.call("act", &json!({"steps": [step], "mode": "drive"}));
+    assert_eq!(
+        r,
+        json!({"status": "invalid", "error": "act: no field \"mode\"; the fields are \"steps\""})
+    );
+    assert!(!dir.join("stub.calls").exists(), "nothing ran");
+    // The same step without it does run.
+    tools.call("act", &json!({"steps": [step]}));
+    assert!(dir.join("stub.calls").exists());
+    fs::remove_dir_all(dir).unwrap();
+}

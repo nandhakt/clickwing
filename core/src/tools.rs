@@ -9,6 +9,7 @@ use crate::policy::{Op, key_allowed};
 use crate::session::{ActResult, Request, Session, Shell, Status, StepResult};
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
 static SCHEMAS: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../schema/tools.json")).expect("schema/tools.json")
@@ -22,6 +23,12 @@ const MAX_LABEL: usize = 200;
 pub struct SessionTools<S: Shell>(pub Arc<Mutex<Session<S>>>);
 
 impl<S: Shell + Send + 'static> Tools for SessionTools<S> {
+    /// Waits for a running call, so the clock stands still while the person is being asked.
+    fn turn_left(&mut self) -> Result<Duration, String> {
+        let s = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        s.turn_left()
+    }
+
     fn call(&mut self, name: &str, args: &Value) -> Value {
         if let Err(why) = validate(name, args) {
             return json!({ "status": "invalid", "error": why });

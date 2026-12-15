@@ -8,6 +8,9 @@ impl Tools for Echo {
     fn call(&mut self, name: &str, arguments: &Value) -> Value {
         json!({ "tool": name, "got": arguments })
     }
+    fn turn_left(&mut self) -> Result<Duration, String> {
+        Ok(Duration::from_secs(60))
+    }
 }
 
 fn dir(name: &str) -> PathBuf {

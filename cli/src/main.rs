@@ -409,6 +409,10 @@ fn scenario(
         }
     }
 
+    // AT-16: the turn itself is over, so an engine would be stopped too.
+    if bool_or(sc, "turn_over", false) && s.turn_left().is_ok() {
+        return Err("the turn is not over".into());
+    }
     checks(&mut s, apps, sc, seen)
 }
 
@@ -516,14 +520,17 @@ fn claude_task(
     let _server =
         BridgeServer::start(&dir, PeerCheck::Development, tools).map_err(|e| e.to_string())?;
     let run_dir = tmp.join("claude");
-    let mut cc = ClaudeCode::new(Config {
+    let clock = session.clone();
+    let turn_left = Box::new(move || clock.lock().unwrap().turn_left());
+    let config = Config {
         claude,
         // Claude Code runs in an empty folder: the bridge's path must not be relative.
         bridge: bridge.canonicalize().map_err(|e| e.to_string())?,
         token: dir.join(TOKEN),
         run_dir: run_dir.clone(),
         model: model.unwrap_or_else(|| "sonnet".into()),
-    });
+    };
+    let mut cc = ClaudeCode::new(config, turn_left);
     session.lock().unwrap().begin_turn();
     let end = cc.send_turn(request).map_err(|e| format!("{e:?}"))?;
     cc.stop();

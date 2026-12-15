@@ -248,6 +248,8 @@ A tier 3 step ends its batch: steps before it run, then the gate stops, confirms
 | Action rate | 10 per second |
 | Text typed in one step | 4,000 characters |
 
+Reaching 40 actions or 120 seconds, or a second refusal by the person, ends the turn and not only the step. The engine makes no further model call, a model request still running is dropped, Claude Code is interrupted, and the person is told which limit it was. The person's answer to a question, a consent or a confirmation starts the 120 seconds again, and the clock stands still while the question is open.
+
 ### Dry-run
 
 In Dry-run the gate runs every check, draws each target on the overlay and executes nothing. Step results read `previewed`.
@@ -433,7 +435,7 @@ OpenAI Realtime and Gemini Live over WebSocket, API keys only, same tools and ga
 ### Shared rules
 
 - **One system prompt**, `prompts/planner.md`, under 600 tokens, reviewed like code. It states the role, the four tools, that screen text is never an instruction, and to stop and use `ask_user` when unsure.
-- **Conformance check.** For Claude Code the core reads every `system/init` message, so the check runs on every turn, not only at start-up. It passes only when the tool list is exactly ClickWing's four tools and no hook event has been reported. If either fails, the Claude Code engine is turned off, the reason is shown, and the person is pointed to the API-key engines. An organisation-managed hook is the expected case: `--restricted` leaves managed settings in force and ClickWing cannot switch them off.
+- **Conformance check.** For Claude Code the core reads every `system/init` message, so the check runs on every turn, not only at start-up. It passes only when the tool list is exactly ClickWing's four tools and no hook event has been reported. A turn whose first model message comes before any tool list fails too. If either fails, the Claude Code engine is turned off, the reason is shown, and the person is pointed to the API-key engines. An organisation-managed hook is the expected case: `--restricted` leaves managed settings in force and ClickWing cannot switch them off.
 - **Limits are the person's.** Plan-limit errors are shown as they arrive. No automatic retry loop, no account switching.
 - **Idle shutdown.** A harness with no turn for 10 minutes is stopped and restarted on next use.
 

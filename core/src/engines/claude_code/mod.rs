@@ -5,14 +5,16 @@
 //! One long-lived process per session. A turn is one JSON line in; it ends at the `result`
 //! event out. Every `system/init` is checked: exactly the four tools, and no hook event.
 
-use super::{Engine, PROMPT};
+use super::{Engine, PROMPT, TurnLeft};
 pub use super::{EngineError, Status, TurnEnd};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 /// The first version with `--permission-prompts`.
@@ -26,6 +28,10 @@ pub const TOOLS: [&str; 4] = [
 ];
 /// A harness with no turn for this long is stopped, and started again on next use.
 const IDLE: Duration = Duration::from_secs(600);
+/// How often a waiting turn looks at its limits.
+const POLL: Duration = Duration::from_millis(200);
+/// How long an interrupted harness has to end its turn before it is stopped.
+const GRACE: Duration = Duration::from_secs(3);
 
 /// Whether the person's `claude` can be used: new enough, and signed in.
 pub fn status(claude: &Path) -> Status {
@@ -66,6 +72,7 @@ pub struct Config {
 
 pub struct ClaudeCode {
     cfg: Config,
+    turn_left: TurnLeft,
     running: Option<Running>,
     last_turn: Instant,
     /// Why the engine is off, once a conformance check failed.
@@ -75,13 +82,15 @@ pub struct ClaudeCode {
 struct Running {
     child: Child,
     stdin: ChildStdin,
-    out: BufReader<ChildStdout>,
+    /// Its lines, read on a thread of their own so that a silent harness cannot hold a turn.
+    out: Receiver<String>,
 }
 
 impl ClaudeCode {
-    pub fn new(cfg: Config) -> Self {
+    pub fn new(cfg: Config, turn_left: TurnLeft) -> Self {
         ClaudeCode {
             cfg,
+            turn_left,
             running: None,
             last_turn: Instant::now(),
             off: None,
@@ -89,7 +98,8 @@ impl ClaudeCode {
     }
 
     /// Sends the person's request and reads until the turn ends. Tool calls arrive meanwhile
-    /// through the bridge, on the bridge server's thread.
+    /// through the bridge, on the bridge server's thread. At a limit Claude Code is
+    /// interrupted, so it makes no further model call.
     pub fn send_turn(&mut self, text: &str) -> Result<TurnEnd, EngineError> {
         if let Some(why) = &self.off {
             return Err(EngineError::Conformance(why.clone()));
@@ -110,21 +120,43 @@ impl ClaudeCode {
             "content": [{"type": "text", "text": text}]}});
         let sent = writeln!(r.stdin, "{line}").and_then(|_| r.stdin.flush());
         sent.map_err(|e| EngineError::Failed(e.to_string()))?;
+        let pid = r.child.id();
         let mut end = TurnEnd::default();
-        let mut line = String::new();
+        let mut listed = false;
+        // Why the turn is over, and when to stop waiting for Claude Code to end it.
+        let mut over: Option<(String, Instant)> = None;
         loop {
-            line.clear();
-            match r.out.read_line(&mut line) {
-                Ok(0) | Err(_) => {
-                    self.running = None;
-                    return Err(EngineError::Failed("Claude Code exited".into()));
-                }
-                Ok(_) => {}
+            if over.is_none()
+                && let Err(why) = (self.turn_left)()
+            {
+                interrupt(pid);
+                over = Some((why, Instant::now() + GRACE));
             }
+            let late = over.as_ref().is_some_and(|(_, by)| Instant::now() >= *by);
+            let r = self.running.as_ref().expect("started above");
+            let line = match r.out.recv_timeout(POLL) {
+                Ok(line) if !late => line,
+                Err(RecvTimeoutError::Timeout) if !late => continue,
+                _ => {
+                    self.stop();
+                    let Some((why, _)) = over else {
+                        return Err(EngineError::Failed("Claude Code exited".into()));
+                    };
+                    (end.answer, end.is_error) = (why, true);
+                    return Ok(end);
+                }
+            };
             let Ok(msg) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if let Err(why) = conforms(&msg) {
+            listed |= msg["subtype"] == "init";
+            let unlisted = msg["type"] == "assistant" && !listed;
+            let checked = conforms(&msg).and(if unlisted {
+                Err("Claude Code did not say which tools it offers".into())
+            } else {
+                Ok(())
+            });
+            if let Err(why) = checked {
                 self.off = Some(why.clone());
                 self.stop();
                 return Err(EngineError::Conformance(why));
@@ -143,6 +175,9 @@ impl ClaudeCode {
                 Some("result") => {
                     end.answer = msg["result"].as_str().unwrap_or("").into();
                     end.is_error = msg["is_error"] == true;
+                    if let Some((why, _)) = over {
+                        (end.answer, end.is_error) = (why, true);
+                    }
                     return Ok(end);
                 }
                 _ => {}
@@ -187,7 +222,16 @@ impl ClaudeCode {
         }
         let mut child = cmd.spawn()?;
         let stdin = child.stdin.take().expect("piped");
-        let out = BufReader::new(child.stdout.take().expect("piped"));
+        let lines = BufReader::new(child.stdout.take().expect("piped")).lines();
+        let (tx, out) = mpsc::channel();
+        // Ends with the process, or once nothing reads the lines.
+        thread::spawn(move || {
+            for line in lines.map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
         Ok(Running { child, stdin, out })
     }
 }

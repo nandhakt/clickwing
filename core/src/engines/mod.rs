@@ -1,12 +1,17 @@
 //! The engines (spec: Engines). Each sees the same four tools and the same system prompt, and
 //! each is untrusted: its tool calls reach the desktop only through the session's gate.
 
+use std::time::Duration;
+
 pub mod api;
 pub mod claude_code;
 pub mod keys;
 
 /// The one system prompt, `prompts/planner.md`.
 pub(crate) const PROMPT: &str = include_str!("../../../prompts/planner.md");
+
+/// The session's `turn_left`, for an engine whose tool calls arrive by another way.
+pub type TurnLeft = Box<dyn FnMut() -> Result<Duration, String> + Send>;
 
 /// A blocking engine: the spec's trait, without async (DECISIONS.md, D19 and D21).
 pub trait Engine {

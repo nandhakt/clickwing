@@ -26,11 +26,8 @@ pub const OLLAMA_URL: &str = "http://localhost:11434/api";
 pub const ANTHROPIC_MODEL: &str = "claude-sonnet-5-5";
 /// The Messages API version this client is written against: no sampling fields.
 const ANTHROPIC_VERSION: &str = "2026-10-21";
-// ponytail: a fixed bound on model calls in one turn; the per-turn limits are M11's.
-const MAX_ROUNDS: usize = 50;
-const TIMEOUT: Duration = Duration::from_secs(120);
-/// A model on this Mac reads and writes far more slowly than a hosted one.
-const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long a server on this Mac may take to say what it is running.
+const ASK_TIMEOUT: Duration = Duration::from_secs(5);
 /// The context asked of Ollama until the person sets another.
 pub const OLLAMA_CONTEXT: u32 = 32_768;
 /// The smallest context a local model may run with: the longest AT-03 task held 22,400 tokens.
@@ -86,9 +83,9 @@ pub fn status(cfg: &ApiConfig) -> Status {
 /// server refuses a request that is too long.
 fn context(cfg: &ApiConfig) -> Result<Option<u64>, Status> {
     let fail = |why: String| Err(Status::Failed(format!("{}: {why}", cfg.model)));
-    let agent = agent(Duration::from_secs(5));
+    let agent = agent();
     let ask = |url: String, body| {
-        request(&agent, cfg, &url, body).map_err(|e| match e {
+        request(&agent, cfg, &url, body, ASK_TIMEOUT).map_err(|e| match e {
             Unsent::NoKey => Status::NotSignedIn,
             Unsent::Http(_) => Status::NotInstalled,
         })
@@ -177,9 +174,8 @@ impl<T: Tools> ApiEngine<T> {
                 "only HTTPS, or a server on this Mac".into(),
             ));
         }
-        let local = is_local(&cfg.base_url);
         Ok(ApiEngine {
-            agent: agent(if local { LOCAL_TIMEOUT } else { TIMEOUT }),
+            agent: agent(),
             cfg,
             tools,
             history: Vec::new(),
@@ -208,16 +204,26 @@ impl<T: Tools> ApiEngine<T> {
             _ => EngineError::Failed("the model's server is not running".into()),
         })?;
         let mut last_prompt = 0;
-        for _ in 0..MAX_ROUNDS {
+        loop {
             if self.stop.load(Ordering::SeqCst) {
-                end.answer = "Stopped.".into();
-                end.is_error = true;
-                return Ok(());
+                return over(end, "Stopped.".into());
             }
+            let left = match self.tools.turn_left() {
+                Ok(left) => left,
+                Err(why) => return over(end, why),
+            };
             if self.may_not_fit() {
                 return Err(self.full());
             }
-            let reply = self.post()?;
+            let reply = match self.post(left) {
+                Ok(reply) => reply,
+                Err(e) => {
+                    return match self.tools.turn_left() {
+                        Ok(_) => Err(e),
+                        Err(why) => over(end, why),
+                    };
+                }
+            };
             let (prompt, output) = self.count(&reply);
             if self.context.is_some_and(|c| prompt + output >= c) {
                 return Err(self.full());
@@ -281,7 +287,6 @@ impl<T: Tools> ApiEngine<T> {
                 })),
             }
         }
-        Err(EngineError::Failed("the model did not finish".into()))
     }
 
     /// Whether a local server other than Ollama could have to shorten the next request. Some do
@@ -341,8 +346,8 @@ impl<T: Tools> ApiEngine<T> {
         (prompt, output)
     }
 
-    /// One model call.
-    fn post(&mut self) -> Result<Value, EngineError> {
+    /// One model call, given only the time the turn has left.
+    fn post(&mut self, left: Duration) -> Result<Value, EngineError> {
         let tools = TOOL_SCHEMAS.as_array().expect("a list of tools");
         let (path, body) = match self.cfg.api {
             Api::Anthropic => {
@@ -394,12 +399,13 @@ impl<T: Tools> ApiEngine<T> {
             }
         };
         let url = format!("{}/{path}", self.cfg.base_url);
-        let (code, reply) = request(&self.agent, &self.cfg, &url, Some(body)).map_err(|e| {
-            EngineError::Failed(match e {
-                Unsent::NoKey => NO_KEY.into(),
-                Unsent::Http(e) => format!("could not reach the model: {e}"),
-            })
-        })?;
+        let (code, reply) =
+            request(&self.agent, &self.cfg, &url, Some(body), left).map_err(|e| {
+                EngineError::Failed(match e {
+                    Unsent::NoKey => NO_KEY.into(),
+                    Unsent::Http(e) => format!("could not reach the model: {e}"),
+                })
+            })?;
         match (code, reason(&reply)) {
             (200..=299, _) => Ok(reply),
             (400, why) if self.context.is_some() && why.contains("context") => Err(self.full()),
@@ -409,6 +415,12 @@ impl<T: Tools> ApiEngine<T> {
             ))),
         }
     }
+}
+
+/// A limit ended the turn: the person is told which, and the conversation stays.
+fn over(end: &mut TurnEnd, why: String) -> Result<(), EngineError> {
+    (end.answer, end.is_error) = (why, true);
+    Ok(())
 }
 
 const NO_KEY: &str = "no API key is saved for this engine";
@@ -425,6 +437,7 @@ fn request(
     cfg: &ApiConfig,
     url: &str,
     body: Option<Value>,
+    timeout: Duration,
 ) -> Result<(u16, Value), Unsent> {
     let key = match &cfg.key {
         Key::None => None,
@@ -446,6 +459,8 @@ fn request(
     };
     let body = body.map_or(String::new(), |b| b.to_string());
     let req = req.body(body).map_err(|e| Unsent::Http(e.into()))?;
+    let req = agent.configure_request(req);
+    let req = req.timeout_global(Some(timeout)).build();
     let mut res = agent.run(req).map_err(Unsent::Http)?;
     let text = res.body_mut().read_to_string().map_err(Unsent::Http)?;
     let reply = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -573,7 +588,7 @@ fn is_local(url: &str) -> bool {
 
 /// macOS's own TLS and trust store, no redirects, and error statuses read as answers. Other
 /// platforms (CI's Linux) get no TLS at all: only loopback works there.
-fn agent(timeout: Duration) -> ureq::Agent {
+fn agent() -> ureq::Agent {
     let config = ureq::Agent::config_builder();
     #[cfg(target_os = "macos")]
     let config = {
@@ -588,7 +603,6 @@ fn agent(timeout: Duration) -> ureq::Agent {
     config
         .max_redirects(0)
         .http_status_as_error(false)
-        .timeout_global(Some(timeout))
         .build()
         .new_agent()
 }

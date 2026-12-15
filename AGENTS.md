@@ -110,7 +110,8 @@ read -rs KEY && printf %s "$KEY" | cargo run -q -p clickwing-cli -- --store-key 
 | After M7 | Rich text refusal and the front-app guard (D17). Bringing an app forward to type: the core's routing, gate question and pre-typing check, with AT-29's scenario (D18); one typing rule for web fields (D20); the panel is M14, the stop on input M15 |
 | M9 Claude Code engine | Done. AT-03 (10 of 10) and AT-13 pass on Claude Code with `make test-engine` (`DECISIONS.md`, D19) |
 | M10 API-key and Ollama engines, keys in Keychain | Done. AT-24 passes on the build Mac. AT-03 on Anthropic: 10 of 10 with `claude-sonnet-5-5`. Local models are Experimental and off by default: AT-03 on Ollama was run and reported, not passed (`DECISIONS.md`, D21) |
-| M11 to M23 | Not started. M8 was removed with Codex |
+| M11 Conformance check and per-turn limits | Done. AT-16 and AT-20 pass (`DECISIONS.md`, D22) |
+| M12 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 

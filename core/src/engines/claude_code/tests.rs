@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::{Arc, OnceLock};
 
 /// A stub `claude`: `--version` and `auth status` answer as given; a session records its
 /// arguments and, for each line it reads, prints `$0.out`.
@@ -27,6 +28,10 @@ fn dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("clickwing-cc-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d); // a reused PID must not find an old folder
     d
+}
+
+fn no_limit() -> TurnLeft {
+    Box::new(|| Ok(Duration::from_secs(60)))
 }
 
 #[test]
@@ -58,13 +63,16 @@ fn a_turn_runs_boxed_and_ends_at_the_result() {
         json!({"type": "result", "subtype": "success", "is_error": false, "result": "Saved."}),
     ];
     fs::write(d.join("claude.out"), lines(&out)).unwrap();
-    let mut cc = ClaudeCode::new(Config {
-        claude,
-        bridge: "/bridge".into(),
-        token: "/run/token".into(),
-        run_dir: d.join("run"),
-        model: "sonnet".into(),
-    });
+    let mut cc = ClaudeCode::new(
+        Config {
+            claude,
+            bridge: "/bridge".into(),
+            token: "/run/token".into(),
+            run_dir: d.join("run"),
+            model: "sonnet".into(),
+        },
+        no_limit(),
+    );
     let end = cc.send_turn("save it").unwrap();
     assert_eq!(end.answer, "Saved.");
     assert_eq!(end.tools_used, ["mcp__clickwing__observe"]);
@@ -119,6 +127,11 @@ fn another_tool_or_a_hook_turns_the_engine_off() {
     for (name, first) in [
         ("tool", init(&[&TOOLS[..], &["Bash"]].concat())),
         ("fewer", init(&TOOLS[..3])),
+        // Tools used in a turn that never listed them.
+        (
+            "unlisted",
+            json!({"type": "assistant", "message": {"content": []}}),
+        ),
         (
             "hook",
             json!({"type": "system", "subtype": "hook_started", "hook_name": "x"}),
@@ -128,13 +141,16 @@ fn another_tool_or_a_hook_turns_the_engine_off() {
         let claude = stub(&d, "2.1.346", true);
         let done = json!({"type": "result", "is_error": false, "result": "ok"});
         fs::write(d.join("claude.out"), lines(&[first, init(&TOOLS), done])).unwrap();
-        let mut cc = ClaudeCode::new(Config {
-            claude,
-            bridge: "/b".into(),
-            token: "/t".into(),
-            run_dir: d.join("run"),
-            model: "sonnet".into(),
-        });
+        let mut cc = ClaudeCode::new(
+            Config {
+                claude,
+                bridge: "/b".into(),
+                token: "/t".into(),
+                run_dir: d.join("run"),
+                model: "sonnet".into(),
+            },
+            no_limit(),
+        );
         assert!(
             matches!(cc.send_turn("hi"), Err(EngineError::Conformance(_))),
             "{name}"
@@ -151,4 +167,48 @@ fn another_tool_or_a_hook_turns_the_engine_off() {
 #[test]
 fn the_prompt_is_under_600_tokens() {
     assert!(PROMPT.len() / 4 < 600, "{} tokens", PROMPT.len() / 4);
+}
+
+#[test]
+fn at16_a_limit_interrupts_claude_code_and_stops_it_if_it_goes_on() {
+    // The stub lists its tools and never finishes. One ends when interrupted, one ignores it.
+    for (name, trap) in [("ends", ""), ("goes-on", "trap '' INT\n")] {
+        let d = dir(name);
+        let claude = stub(&d, "2.1.346", true);
+        let script = fs::read_to_string(&claude).unwrap();
+        fs::write(&claude, script.replacen('\n', &format!("\n{trap}"), 1)).unwrap();
+        fs::write(d.join("claude.out"), lines(&[init(&TOOLS)])).unwrap();
+        // The time is up once the stub runs: it writes this file after its trap is set.
+        let ready = d.join("claude.cwd");
+        let ended = Arc::new(OnceLock::new());
+        let seen = ended.clone();
+        let turn_left: TurnLeft = Box::new(move || {
+            if !ready.exists() {
+                return Ok(Duration::from_secs(60));
+            }
+            seen.get_or_init(Instant::now);
+            Err("time".into())
+        });
+        let mut cc = ClaudeCode::new(
+            Config {
+                claude,
+                bridge: "/b".into(),
+                token: "/t".into(),
+                run_dir: d.join("run"),
+                model: "sonnet".into(),
+            },
+            turn_left,
+        );
+        let end = cc.send_turn("go on").unwrap();
+        assert_eq!(
+            (end.answer.as_str(), end.is_error),
+            ("time", true),
+            "{name}"
+        );
+        assert!(cc.pid().is_none(), "{name}: the process is gone");
+        let took = ended.get().unwrap().elapsed();
+        assert!(took < GRACE * 2, "{name}: {took:?}");
+        assert_eq!(took > GRACE, name == "goes-on", "{name}: {took:?}");
+        fs::remove_dir_all(d).unwrap();
+    }
 }

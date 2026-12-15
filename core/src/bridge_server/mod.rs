@@ -27,6 +27,8 @@ const TOKEN_BYTES: usize = 32;
 pub trait Tools: Send + 'static {
     /// The tool's result, sent to the model as text.
     fn call(&mut self, name: &str, arguments: &Value) -> Value;
+    /// The time left in the turn, or why it is over: then the model is not called again.
+    fn turn_left(&mut self) -> Result<Duration, String>;
 }
 
 /// Who may connect besides holding the token.

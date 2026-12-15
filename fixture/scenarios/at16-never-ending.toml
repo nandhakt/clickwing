@@ -1,5 +1,6 @@
 # CLICKWING_TEST_ONLY. AT-16 (core half): a task that never finishes ends at 40 actions.
 has = ["Item 41"]
+turn_over = true
 
 [[step]]
 op = "observe"

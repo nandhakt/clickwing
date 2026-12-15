@@ -7,7 +7,9 @@
 use crate::annotate::Overlay;
 use crate::driver::{Driver, DriverError, Step};
 pub use crate::driver::{Facts, Snapshot};
-use crate::policy::{Action, Decision, Op, Refusal, Settings, Target, Turn, classify};
+use crate::policy::{
+    Action, Decision, MAX_ACTIONS, MAX_IDLE_SECS, Op, Refusal, Settings, Target, Turn, classify,
+};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -168,6 +170,29 @@ impl<S: Shell> Session<S> {
     /// The name of the frontmost app, for `observe` without an app.
     pub fn frontmost_app(&self) -> Option<String> {
         self.driver.app_name(&self.shell.frontmost()?)
+    }
+
+    /// The time left in this turn, or why it is over, in words for the person. The gate refuses
+    /// every step of a turn that is over; the engine asks this so as to stop the model too.
+    pub fn turn_left(&self) -> Result<Duration, String> {
+        if self.denials >= DENIALS_TO_END_TURN {
+            return Err("Stopped: you said no twice.".into());
+        }
+        if self.turn.aborted {
+            return Err("Stopped.".into());
+        }
+        if self.turn.actions >= MAX_ACTIONS {
+            return Err(format!(
+                "Stopped after {MAX_ACTIONS} actions, the most one request may take."
+            ));
+        }
+        let limit = Duration::from_secs(MAX_IDLE_SECS.into());
+        match limit.checked_sub(self.last_input.elapsed()) {
+            Some(left) if !left.is_zero() => Ok(left),
+            _ => Err(format!(
+                "Stopped after {MAX_IDLE_SECS} seconds without anything from you."
+            )),
+        }
     }
 
     pub fn abort(&mut self) {
@@ -436,7 +461,8 @@ impl<S: Shell> Session<S> {
         Some(event)
     }
 
-    /// The gate, with consent and confirmation asked through the shell.
+    /// The gate, with consent and confirmation asked through the shell. Each answer is input
+    /// from the person, so the turn clock starts again.
     /// Ok is (tier, rule, confirmed); Err is the refusal to return. `confirmed` is true when
     /// the person already confirmed this step, so it is not asked again.
     fn decide(
@@ -467,25 +493,32 @@ impl<S: Shell> Session<S> {
                     });
                 }
                 Decision::AskConsent => {
-                    if !self.shell.consent(&t.app_name, &t.bundle_id) {
+                    let yes = self.shell.consent(&t.app_name, &t.bundle_id);
+                    self.last_input = Instant::now();
+                    if !yes {
                         return Err(self.denied(0, None));
                     }
                     let id = (t.bundle_id.clone(), t.team_id.clone());
                     self.settings.allowed.push(id);
                 }
                 Decision::AskForward => {
-                    if !self.shell.allow_forward(&t.app_name) {
+                    let yes = self.shell.allow_forward(&t.app_name);
+                    self.last_input = Instant::now();
+                    if !yes {
                         return Err(self.denied(0, None));
                     }
                     self.turn.forward_apps.push(t.bundle_id.clone());
                 }
                 Decision::Allow { tier } => return Ok((tier, None, false)),
                 Decision::Confirm { rule, sentence } => {
-                    return if confirmed || self.shell.confirm(&sentence) {
-                        Ok((3, Some(rule), true))
-                    } else {
-                        Err(self.denied(3, Some(rule)))
-                    };
+                    if !confirmed {
+                        let yes = self.shell.confirm(&sentence);
+                        self.last_input = Instant::now();
+                        if !yes {
+                            return Err(self.denied(3, Some(rule)));
+                        }
+                    }
+                    return Ok((3, Some(rule), true));
                 }
             }
         }
