@@ -57,11 +57,13 @@ What exists today. The full planned layout is in the spec, under "Repository, bu
 ```text
 App.xcconfig            BUNDLE_ID, the one place the bundle ID is set
 Cargo.toml              the workspace; rust-toolchain.toml pins Rust; deny.toml sets the dependency rules
-core/                   Rust crate clickwing-core: src/driver/ wraps agent-desktop (M4); src/policy/ is the gate (M5)
+core/                   Rust crate clickwing-core: src/driver/ wraps agent-desktop (M4); src/policy/ is the gate (M5);
+                        src/session.rs is the one door from a request through the gate to the driver (M6)
+cli/                    test only: clickwing-cli, the scripted shell that runs fixture/scenarios/ (M6)
 design/replacekit/      DESIGN.md (binding), tokens.json, LICENSE.md, logos/
 docs/                   PHASE0.md: what phase 0 found, the two manual checks included
 policy/                 the gate's rules (consequential, shortcuts, protected) and cases.toml, its table of cases
-fixture/FixtureApp/     the test window the driver reads and clicks (minimal; M6 completes it)
+fixture/                FixtureApp/ (the test window), pages/ (hostile web pages it shows), scenarios/ (one TOML file per check)
 specs/                  the build spec and its one-page summary
 spike/                  phase 0 throwaway scripts and the signed test app; not shipped
 third_party/            agent-desktop.lock (the pinned driver), its usage guide, NOTICE
@@ -73,7 +75,7 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | Command | Does |
 | --- | --- |
 | `make test` | Everything CI runs: secret scan, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` |
-| `make test-integration` | Builds FixtureApp and runs every ignored test: the ones that need Accessibility, AT-06 among them. Needs Accessibility for the app running it, no FixtureApp already open, and the pinned driver unpacked in `build/agent-desktop/<version>/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`). Must pass on the dedicated Mac before a release and whenever the pin changes |
+| `make test-integration` | Builds FixtureApp, runs every ignored test (the ones that need Accessibility, AT-06 among them), then every scenario in `fixture/scenarios/`. Needs Accessibility for the app running it, no FixtureApp already open, and the pinned driver unpacked in `build/agent-desktop/<version>/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`). Must pass on the dedicated Mac before a release and whenever the pin changes |
 | `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app` |
 | `SIGN_ID=<identity hash> spike/SpikeApp/build.sh` | Builds the signed phase 0 test app |
 
@@ -87,7 +89,8 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | M3 Repository skeleton, CI, rule files | Done |
 | M4 Driver wrapper | Done. AT-06 passes on the build Mac |
 | M5 Policy gate | Done. All cases in `policy/cases.toml` pass |
-| M6 to M23 | Not started. M8 was removed with Codex |
+| M6 FixtureApp, hostile pages, integration runner | Done. `make test-integration` runs: 10 scenarios pass |
+| M7 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 

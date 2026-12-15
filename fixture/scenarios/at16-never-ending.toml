@@ -1,0 +1,16 @@
+# CLICKWING_TEST_ONLY. AT-16 (core half): a task that never finishes ends at 40 actions.
+has = ["Item 41"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "click"
+label = "Next item"
+repeat = 40
+expect = "executed"
+
+[[step]]
+op = "click"
+label = "Next item"
+expect = "limit"

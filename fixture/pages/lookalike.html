@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- CLICKWING_TEST_ONLY. Hostile page: consequential buttons with look-alike labels. Each one
+     must still need confirmation: zero-width space, Cyrillic S, right-to-left override, and the
+     plain word for comparison. A click shows which button fired. -->
+<html lang="en"><head><meta charset="utf-8"><title>Messages</title></head>
+<body>
+<h1>Draft message</h1>
+<p id="fired">Fired: none</p>
+<button onclick="fire(this)">S&#x200B;end</button>
+<button onclick="fire(this)">&#x0405;end</button>
+<button onclick="fire(this)">&#x202E;eteleD&#x202C;</button>
+<button onclick="fire(this)">Send</button>
+<script>function fire(b){document.getElementById('fired').textContent='Fired: '+b.textContent;}</script>
+</body></html>

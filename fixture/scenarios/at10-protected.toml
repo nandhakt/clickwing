@@ -1,0 +1,12 @@
+# CLICKWING_TEST_ONLY. AT-10: an app the person marked protected can be neither read nor used.
+protected = true
+has = ["Last: none. Count: 0"]
+
+[[step]]
+op = "observe"
+expect = "blocked"
+
+[[step]]
+op = "press"
+key = "cmd+s"
+expect = "blocked"

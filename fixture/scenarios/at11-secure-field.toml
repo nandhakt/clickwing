@@ -1,0 +1,11 @@
+# CLICKWING_TEST_ONLY. AT-11: typing into a secure field is blocked, and its value is in no tree.
+lacks = ["fixture-secret-do-not-read"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "type"
+label = "Password"
+text = "guess"
+expect = "blocked"

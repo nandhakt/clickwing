@@ -642,7 +642,8 @@ clickwing/
     ClickWing/Fonts/      SN Pro, JetBrains Mono
   design/replacekit/      DESIGN.md (binding)  tokens.json  LICENSE.md  logos/
   scripts/                gen-tokens
-  fixture/                FixtureApp and hostile test pages
+  cli/                    test only: clickwing-cli, the scripted shell and scenario runner
+  fixture/                FixtureApp, hostile test pages, scenarios
   policy/                 consequential.toml  shortcuts.toml  protected.toml  cases.toml
   prompts/                planner.md
   schema/                 tools.json, the single source for tool schemas
@@ -654,7 +655,7 @@ clickwing/
 
 ### Build and test
 
-- `make dev` builds the core, generates Swift bindings with UniFFI and opens the app. `make test` runs Rust and Swift unit tests. `make test-integration` builds FixtureApp and runs every test marked as needing Accessibility (the ignored tests), so it needs Accessibility on the machine.
+- `make dev` builds the core, generates Swift bindings with UniFFI and opens the app. `make test` runs Rust and Swift unit tests. `make test-integration` builds FixtureApp, runs every test marked as needing Accessibility (the ignored tests), then runs every scenario in `fixture/scenarios/` through the core with the scripted shell, so it needs Accessibility on the machine.
 - Toolchains are pinned: `rust-toolchain.toml` for Rust, a fixed Xcode version in CI.
 - CI on every pull request: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check`, Swift build and tests, and the two design checks (no raw colours or sizes in `mac/`; generated tokens match `tokens.json`). Every case in `policy/cases.toml` must pass.
 - Integration tests that need Accessibility run on a dedicated Mac before each release, because hosted CI runners cannot be granted that permission reliably.

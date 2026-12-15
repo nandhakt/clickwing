@@ -1,0 +1,408 @@
+//! The session: the one door between a request and the driver (rule 1).
+//!
+//! Every `observe` and every step of `act` is classified by the policy gate first; consent and
+//! confirmation are asked through the shell; the driver wrapper then re-reads the target
+//! (gate step 5) and runs it. Nothing else in the crate can reach the driver.
+
+use crate::driver::{Driver, DriverError, Step};
+pub use crate::driver::{Facts, Snapshot};
+use crate::policy::{Action, Decision, Op, Refusal, Settings, Target, Turn, classify};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const MAX_STEPS: usize = 8;
+const DENIALS_TO_END_TURN: u32 = 2;
+
+/// What only the trusted shell can do or know: who signed an app, the person's answers, which
+/// button is a dialog's default, and bringing an app forward.
+pub trait Shell {
+    /// Bundle ID and signing team of an app, by the name the model uses.
+    fn identify(&self, app: &str) -> Option<(String, String)>;
+    /// Not now (false), This session or Always (true).
+    fn consent(&mut self, app: &str, bundle_id: &str) -> bool;
+    /// The confirmation panel. False when declined or after 30 seconds.
+    fn confirm(&mut self, sentence: &str) -> bool;
+    /// `TargetProbe`: whether this element is the default button of its sheet or dialog.
+    fn is_default_button(&self, app: &str, facts: &Facts) -> bool;
+    /// Bring an app forward (fast path only). False if it could not.
+    fn activate(&mut self, bundle_id: &str) -> bool;
+}
+
+/// One step as the tool contract's `act` gives it, already validated against the schema.
+#[derive(Debug, Default, Clone)]
+pub struct Request {
+    pub op: Option<Op>,
+    pub target: Option<String>,
+    pub app: Option<String>,
+    pub text: Option<String>,
+    pub key: Option<String>,
+    pub direction: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Executed,
+    DeniedByUser,
+    Blocked,
+    Stale,
+    Aborted,
+    Limit,
+    Invalid,
+    DriverError,
+}
+
+impl Status {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Executed => "executed",
+            Status::DeniedByUser => "denied_by_user",
+            Status::Blocked => "blocked",
+            Status::Stale => "stale",
+            Status::Aborted => "aborted",
+            Status::Limit => "limit",
+            Status::Invalid => "invalid",
+            Status::DriverError => "driver_error",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepResult {
+    pub status: Status,
+    pub tier: u8,
+    /// The rule that refused or raised the step, for the action log.
+    pub rule: Option<String>,
+    pub confirmed: bool,
+    /// The driver's error code for `driver_error`, such as `TIMEOUT`.
+    pub error: Option<String>,
+}
+
+pub struct ActResult {
+    pub results: Vec<StepResult>,
+    /// A fresh tree of the last app touched: untrusted screen content.
+    pub tree: Option<Snapshot>,
+}
+
+pub struct Session<S: Shell> {
+    driver: Driver,
+    pub shell: S,
+    pub settings: Settings,
+    turn: Turn,
+    recent: VecDeque<Instant>,
+    last_input: Instant,
+    denials: u32,
+}
+
+impl<S: Shell> Session<S> {
+    pub fn new(
+        bin: PathBuf,
+        home: PathBuf,
+        latency_log: PathBuf,
+        shell: S,
+        settings: Settings,
+    ) -> Result<Self, String> {
+        let driver = Driver::start(bin, home, latency_log).map_err(|e| match e {
+            DriverError::Failed { message, .. } => message,
+            DriverError::Stale { .. } => "the driver gave no answer".into(),
+        })?;
+        Ok(Session {
+            driver,
+            shell,
+            settings,
+            turn: Turn::default(),
+            recent: VecDeque::new(),
+            last_input: Instant::now(),
+            denials: 0,
+        })
+    }
+
+    /// The person spoke or typed: a new turn starts with nothing on disk and fresh limits.
+    pub fn begin_turn(&mut self) {
+        self.end_turn();
+        self.turn = Turn::default();
+        self.recent.clear();
+        self.last_input = Instant::now();
+        self.denials = 0;
+    }
+
+    /// No screen content stays on disk after a turn (rule 3).
+    pub fn end_turn(&mut self) {
+        let _ = self.driver.wipe();
+    }
+
+    pub fn abort(&mut self) {
+        self.turn.aborted = true;
+    }
+
+    /// Reads an app, if the gate allows it. The app then counts as read for the caution rule.
+    pub fn observe(&mut self, app: &str) -> Result<Snapshot, StepResult> {
+        let target = self.app_target(app).ok_or_else(|| plain(Status::Invalid))?;
+        let action = Action {
+            op: Op::Observe,
+            text: None,
+            key: None,
+        };
+        self.decide(&action, &target)?;
+        let snap = self.driver.snapshot(app, None).map_err(|e| match e {
+            DriverError::Stale { .. } => plain(Status::Stale),
+            DriverError::Failed { code, .. } => StepResult {
+                error: Some(code),
+                ..plain(Status::DriverError)
+            },
+        })?;
+        self.read(&target.bundle_id);
+        Ok(snap)
+    }
+
+    /// Runs up to 8 steps in order. Stops at the first step that is not executed, and after
+    /// a tier 3 step, so a confirmation always describes the screen as it is.
+    pub fn act(&mut self, steps: &[Request]) -> ActResult {
+        if steps.is_empty() || steps.len() > MAX_STEPS {
+            return ActResult {
+                results: vec![plain(Status::Invalid)],
+                tree: None,
+            };
+        }
+        let (mut results, mut tree, mut last_app) = (Vec::new(), None, None);
+        for r in steps {
+            let (result, fresh, app) = self.step(r);
+            let stop = result.status != Status::Executed || result.tier == 3;
+            results.push(result);
+            tree = fresh.or(tree);
+            last_app = app.or(last_app);
+            if stop {
+                break;
+            }
+        }
+        if tree.is_none()
+            && let Some(app) = last_app
+        {
+            tree = self.driver.snapshot(&app, None).ok();
+        }
+        if let Some(t) = &tree
+            && let Some((bundle, _)) = self.shell.identify(&t.app)
+        {
+            self.read(&bundle);
+        }
+        ActResult { results, tree }
+    }
+
+    /// One step: its target from the screen, the gate, then the driver.
+    /// Returns the result, a fresh tree if one was taken, and the app touched.
+    fn step(&mut self, r: &Request) -> (StepResult, Option<Snapshot>, Option<String>) {
+        // A ref not from its app's newest snapshot, or from an earlier turn, is stale.
+        if r.target
+            .as_ref()
+            .is_some_and(|t| self.driver.facts(t).is_none())
+        {
+            return (plain(Status::Stale), None, None);
+        }
+        let Some((op, step, app)) = self.to_step(r) else {
+            return (plain(Status::Invalid), None, None);
+        };
+        let target = match (&r.target, op) {
+            (Some(t), _) => match self.driver.facts(t) {
+                Some((app, f)) => {
+                    let (app, f) = (app.to_string(), f.clone());
+                    self.target(&app, Some(&f))
+                }
+                None => return (plain(Status::Stale), None, Some(app)),
+            },
+            (None, Op::Press) => {
+                let focused = self.driver.focused(&app).cloned();
+                self.target(&app, focused.as_ref())
+            }
+            (None, _) => self.app_target(&app),
+        };
+        let Some(target) = target else {
+            return (plain(Status::Invalid), None, Some(app));
+        };
+        let action = Action {
+            op,
+            text: r.text.clone(),
+            key: r.key.clone(),
+        };
+        let (tier, rule, confirmed) = match self.decide(&action, &target) {
+            Ok(d) => d,
+            Err(refused) => return (refused, None, Some(app)),
+        };
+        self.count();
+        let outcome = match step {
+            Some(s) => self.driver.act(&s),
+            None if self.shell.activate(&target.bundle_id) => Ok(()),
+            None => Err(DriverError::Failed {
+                code: "ACTIVATE".into(),
+                message: "could not bring the app forward".into(),
+            }),
+        };
+        let done = |status, error| StepResult {
+            status,
+            tier,
+            rule: rule.clone(),
+            confirmed,
+            error,
+        };
+        match outcome {
+            Ok(()) => (done(Status::Executed, None), None, Some(app)),
+            Err(DriverError::Stale { fresh }) => (done(Status::Stale, None), fresh, Some(app)),
+            Err(DriverError::Failed { code, .. }) => {
+                (done(Status::DriverError, Some(code)), None, Some(app))
+            }
+        }
+    }
+
+    /// The gate, with consent and confirmation asked through the shell.
+    /// Ok is (tier, rule, confirmed); Err is the refusal to return.
+    fn decide(&mut self, a: &Action, t: &Target) -> Result<(u8, Option<String>, bool), StepResult> {
+        loop {
+            self.turn.idle_secs = self.last_input.elapsed().as_secs() as u32;
+            let second_ago = Instant::now() - Duration::from_secs(1);
+            self.recent.retain(|at| *at > second_ago);
+            self.turn.actions_last_second = self.recent.len() as u32;
+            match classify(a, t, &self.turn, &self.settings) {
+                Decision::Refuse { status, rule } => {
+                    let status = match status {
+                        Refusal::Aborted => Status::Aborted,
+                        Refusal::Limit => Status::Limit,
+                        Refusal::Blocked => Status::Blocked,
+                    };
+                    return Err(StepResult {
+                        status,
+                        tier: if status == Status::Blocked { 4 } else { 0 },
+                        rule: Some(rule),
+                        confirmed: false,
+                        error: None,
+                    });
+                }
+                Decision::AskConsent => {
+                    if !self.shell.consent(&t.app_name, &t.bundle_id) {
+                        return Err(self.denied(0, None));
+                    }
+                    let id = (t.bundle_id.clone(), t.team_id.clone());
+                    self.settings.allowed.push(id);
+                }
+                Decision::Allow { tier } => return Ok((tier, None, false)),
+                Decision::Confirm { rule, sentence } => {
+                    return if self.shell.confirm(&sentence) {
+                        Ok((3, Some(rule), true))
+                    } else {
+                        Err(self.denied(3, Some(rule)))
+                    };
+                }
+            }
+        }
+    }
+
+    /// Two denials end the turn.
+    fn denied(&mut self, tier: u8, rule: Option<String>) -> StepResult {
+        self.denials += 1;
+        if self.denials >= DENIALS_TO_END_TURN {
+            self.turn.aborted = true;
+        }
+        StepResult {
+            tier,
+            rule,
+            ..plain(Status::DeniedByUser)
+        }
+    }
+
+    fn count(&mut self) {
+        self.turn.actions += 1;
+        self.recent.push_back(Instant::now());
+    }
+
+    fn read(&mut self, bundle_id: &str) {
+        if !self.turn.read_apps.iter().any(|b| b == bundle_id) {
+            self.turn.read_apps.push(bundle_id.to_string());
+        }
+    }
+
+    fn app_target(&self, app: &str) -> Option<Target> {
+        self.target(app, None)
+    }
+
+    /// Target facts from the screen and the shell; nothing from the model but the app's name.
+    fn target(&self, app: &str, f: Option<&Facts>) -> Option<Target> {
+        let (bundle_id, team_id) = self.shell.identify(app)?;
+        let mut t = Target {
+            bundle_id,
+            team_id,
+            app_name: app.to_string(),
+            ..Target::default()
+        };
+        if let Some(f) = f {
+            t.window = f.window_title.clone();
+            t.role = f.role.clone();
+            t.label = f.label.clone();
+            t.secure = f.secure;
+            t.in_dialog = f.in_dialog;
+            t.default_button = self.shell.is_default_button(app, f);
+            // ponytail: no address bar detection yet; Return there falls back to C-RETURN.
+            t.value = f.value.clone();
+        }
+        Some(t)
+    }
+
+    /// The op, the driver step (None for `activate`, which the shell runs) and the app.
+    fn to_step(&self, r: &Request) -> Option<(Op, Option<Step>, String)> {
+        let op = r.op?;
+        let t = || r.target.clone();
+        let text = || r.text.clone();
+        let app = match &r.target {
+            Some(t) => self.driver.facts(t).map(|(a, _)| a.to_string()),
+            None => r.app.clone(),
+        };
+        let app = app.or_else(|| r.app.clone())?;
+        let step = match op {
+            Op::Observe => return None,
+            Op::Activate => None,
+            Op::Click => Some(Step::Click(t()?)),
+            Op::DoubleClick => Some(Step::DoubleClick(t()?)),
+            Op::RightClick => Some(Step::RightClick(t()?)),
+            Op::Toggle => Some(Step::Toggle(t()?)),
+            Op::Expand => Some(Step::Expand(t()?)),
+            Op::Collapse => Some(Step::Collapse(t()?)),
+            Op::Focus => Some(Step::Focus(t()?)),
+            Op::Type => Some(Step::Type {
+                target: t()?,
+                text: text()?,
+            }),
+            Op::SetValue => Some(Step::SetValue {
+                target: t()?,
+                text: text()?,
+            }),
+            Op::Select => Some(Step::Select {
+                target: t()?,
+                option: text()?,
+            }),
+            Op::Scroll => Some(Step::Scroll {
+                target: t()?,
+                direction: r.direction.clone()?,
+            }),
+            Op::Press => Some(Step::Press {
+                app: app.clone(),
+                key: r.key.clone()?,
+            }),
+            Op::Launch => Some(Step::Launch(app.clone())),
+            Op::Wait => Some(Step::Wait {
+                app: app.clone(),
+                text: text()?,
+            }),
+        };
+        Some((op, step, app))
+    }
+}
+
+fn plain(status: Status) -> StepResult {
+    StepResult {
+        status,
+        tier: 0,
+        rule: None,
+        confirmed: false,
+        error: None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

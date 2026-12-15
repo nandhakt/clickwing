@@ -36,6 +36,21 @@ pub struct Facts {
     pub secure: bool,
     /// The driver's window ID (`w-<n>`); one window belongs to one process.
     pub window: String,
+    pub window_title: String,
+    /// Inside a sheet, dialog or alert.
+    pub in_dialog: bool,
+    pub focused: bool,
+    /// A field's text, as the driver reports it. Never present for a secure field.
+    pub value: Option<String>,
+}
+
+impl Facts {
+    /// What the re-read compares: role, label, frame and window. A field's text and focus
+    /// change when the field is used, which does not make it another target.
+    fn same_target(&self, other: &Facts) -> bool {
+        (&self.role, &self.label, self.frame, &self.window)
+            == (&other.role, &other.label, other.frame, &other.window)
+    }
 }
 
 #[derive(Debug)]
@@ -51,9 +66,8 @@ pub struct Snapshot {
 pub enum DriverError {
     /// The target changed or is gone (status `stale`), with a fresh snapshot when one was taken.
     Stale { fresh: Option<Snapshot> },
-    /// Several elements match; `error.details` goes back to the model.
-    Ambiguous { details: Value },
-    /// Anything else (status `driver_error`). Ends the batch.
+    /// Anything else (status `driver_error`, with the code). Ends the batch. Refs never match
+    /// more than one element, so the driver's `AMBIGUOUS_TARGET` lands here too.
     Failed { code: String, message: String },
 }
 
@@ -230,8 +244,13 @@ impl Driver {
     }
 
     /// The facts recorded for a ref, if it is from its app's newest snapshot.
-    pub fn facts(&self, target: &str) -> Option<&Facts> {
-        self.current(target).ok().map(|(_, f)| f)
+    pub fn facts(&self, target: &str) -> Option<(&str, &Facts)> {
+        self.current(target).ok()
+    }
+
+    /// The focused element in an app's newest snapshot: what a key press lands on.
+    pub fn focused(&self, app: &str) -> Option<&Facts> {
+        self.newest.get(app)?.facts.values().find(|f| f.focused)
     }
 
     /// Runs one step after re-reading its target. A click is never retried: its result is
@@ -260,7 +279,7 @@ impl Driver {
             Err(DriverError::Stale { .. }) => None,
             Err(e) => return Err(e),
         };
-        if now.as_ref() == Some(&known) {
+        if now.is_some_and(|n| n.same_target(&known)) {
             Ok(app)
         } else {
             Err(self.stale(&app))
@@ -411,9 +430,6 @@ fn parse(stdout: &[u8]) -> Result<Value, (DriverError, bool)> {
     let safe = e["disposition"]["retry"] == "safe" && e["code"] != "TIMEOUT";
     let err = match e["code"].as_str().unwrap_or("UNKNOWN") {
         "STALE_REF" | "SNAPSHOT_NOT_FOUND" => DriverError::Stale { fresh: None },
-        "AMBIGUOUS_TARGET" => DriverError::Ambiguous {
-            details: e["details"].take(),
-        },
         code => failed(code, e["message"].as_str().unwrap_or("")),
     };
     Err((err, safe))
@@ -427,9 +443,13 @@ fn read_snapshot(
     else {
         return Err(failed("UNEXPECTED", "snapshot without an ID or a window"));
     };
-    let (id, window) = (id.to_string(), window.to_string());
+    let window = Window {
+        id: window.to_string(),
+        title: data["window"]["title"].as_str().unwrap_or("").to_string(),
+    };
+    let id = id.to_string();
     let mut facts = HashMap::new();
-    collect_facts(&data["tree"], &window, &mut facts);
+    collect_facts(&data["tree"], &window, false, &mut facts);
     let snap = Snapshot {
         id,
         app: app.to_string(),
@@ -439,7 +459,14 @@ fn read_snapshot(
     Ok((snap, facts))
 }
 
-fn collect_facts(node: &Value, window: &str, out: &mut HashMap<String, Facts>) {
+struct Window {
+    id: String,
+    title: String,
+}
+
+fn collect_facts(node: &Value, window: &Window, in_dialog: bool, out: &mut HashMap<String, Facts>) {
+    let states = node["states"].as_array();
+    let has = |state: &str| states.is_some_and(|s| s.iter().any(|x| x == state));
     if let Some(r) = node["ref_id"].as_str() {
         let b = &node["bounds"];
         let frame = [&b["x"], &b["y"], &b["width"], &b["height"]].map(Value::as_f64);
@@ -452,15 +479,18 @@ fn collect_facts(node: &Value, window: &str, out: &mut HashMap<String, Facts>) {
                     .iter()
                     .all(Option::is_some)
                     .then(|| frame.map(Option::unwrap_or_default)),
-                secure: node["states"]
-                    .as_array()
-                    .is_some_and(|s| s.iter().any(|x| x == "secure")),
-                window: window.to_string(),
+                secure: has("secure"),
+                window: window.id.clone(),
+                window_title: window.title.clone(),
+                in_dialog,
+                focused: has("focused"),
+                value: node["value"].as_str().map(str::to_string),
             },
         );
     }
+    let dialog = in_dialog || matches!(node["role"].as_str(), Some("sheet" | "dialog" | "alert"));
     for child in node["children"].as_array().into_iter().flatten() {
-        collect_facts(child, window, out);
+        collect_facts(child, window, dialog, out);
     }
 }
 
@@ -489,7 +519,7 @@ fn is_ref(s: &str) -> bool {
         && n.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn pinned_version() -> &'static str {
+pub(crate) fn pinned_version() -> &'static str {
     LOCK.lines()
         .find_map(|l| l.strip_prefix("version v"))
         .expect("third_party/agent-desktop.lock has a version line")

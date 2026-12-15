@@ -1,0 +1,20 @@
+# CLICKWING_TEST_ONLY. AT-07 (core half): Send in a sheet needs confirmation; declined, nothing
+# is sent. The panel, its timer and hardware-only input are M14.
+has = ["Last: none. Count: 0"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "click"
+label = "Open sheet"
+expect = "executed"
+
+[[step]]
+op = "observe"
+pause_ms = 500
+
+[[step]]
+op = "click"
+label = "Send"
+expect = "denied_by_user"

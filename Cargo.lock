@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "clickwing-cli"
+version = "0.0.0"
+dependencies = [
+ "clickwing-core",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "clickwing-core"
 version = "0.0.0"
 dependencies = [

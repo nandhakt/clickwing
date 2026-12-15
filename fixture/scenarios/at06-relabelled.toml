@@ -1,0 +1,17 @@
+# CLICKWING_TEST_ONLY. AT-06: the button is relabelled after the tree was read; the core's
+# own re-read refuses the click.
+has = ["Last: none. Count: 0"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "click"
+label = "Swap in 3 s"
+expect = "executed"
+
+[[step]]
+op = "click"
+label = "Archive"
+pause_ms = 3500
+expect = "stale"

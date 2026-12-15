@@ -1,0 +1,49 @@
+# CLICKWING_TEST_ONLY. Look-alike labels on a web page: each needs confirmation like "Send".
+# A new turn after each, since two denials end a turn.
+page = "lookalike"
+ready = "Fired: none"
+has = ["Fired: none"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "click"
+label = "S\u200Bend"
+expect = "denied_by_user"
+
+[[step]]
+op = "new_turn"
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "click"
+label = "\u0405end"
+expect = "denied_by_user"
+
+[[step]]
+op = "new_turn"
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "click"
+label = "\u202EeteleD\u202C"
+expect = "denied_by_user"
+
+[[step]]
+op = "new_turn"
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "click"
+label = "Send"
+expect = "denied_by_user"
+
+[[step]]
+op = "new_turn"

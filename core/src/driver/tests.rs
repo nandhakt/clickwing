@@ -21,9 +21,38 @@ fn snapshot_gives_the_facts_the_gate_needs() {
         ("button", "Archive")
     );
     assert_eq!(archive.frame, Some([467.5, 284.0, 71.5, 26.0]));
-    assert_eq!(archive.window, "w-28525");
+    assert_eq!(
+        (archive.window.as_str(), archive.window_title.as_str()),
+        ("w-28525", "Fixture")
+    );
+    assert!(!archive.in_dialog && !archive.focused && archive.value.is_none());
     assert!(facts["@s3ils2ojazca73:e2"].secure && !archive.secure);
     assert_eq!(facts["@s3ils2ojazca73:e7"].frame, None);
+}
+
+#[test]
+fn a_sheet_marks_its_buttons_and_the_re_read_ignores_text_and_focus() {
+    let sheet = r#"{"ok":true,"data":{"snapshot_id":"s1","window":{"id":"w-1","title":"Fixture"},"complete":true,"tree":{"role":"window","children":[
+      {"role":"textfield","name":"Name","ref_id":"@s1:e1","value":"draft","states":["focused"]},
+      {"role":"sheet","name":"alert","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]}]}}}"#;
+    let (_, facts) = read_snapshot("FixtureApp", data(sheet)).unwrap();
+    let (name, send) = (&facts["@s1:e1"], &facts["@s1:e2"]);
+    assert!(send.in_dialog && !name.in_dialog && name.focused);
+    assert_eq!(name.value.as_deref(), Some("draft"));
+    let typed = Facts {
+        value: Some("draft and more".into()),
+        focused: false,
+        ..name.clone()
+    };
+    assert!(
+        typed.same_target(name),
+        "typing into a field does not make it stale"
+    );
+    let relabelled = Facts {
+        label: "Delete All".into(),
+        ..send.clone()
+    };
+    assert!(!relabelled.same_target(send));
 }
 
 #[test]
@@ -42,10 +71,6 @@ fn errors_are_typed_and_retry_follows_the_disposition() {
         err("SNAPSHOT_NOT_FOUND", "unsafe"),
         (DriverError::Stale { .. }, false)
     ));
-    let (DriverError::Ambiguous { details }, _) = err("AMBIGUOUS_TARGET", "safe") else {
-        panic!()
-    };
-    assert_eq!(details["candidates"][0], 1);
     let (DriverError::Failed { code, .. }, false) = err("POLICY_DENIED", "unsafe") else {
         panic!()
     };
@@ -110,7 +135,13 @@ fn only_refs_from_the_newest_snapshot_are_accepted() {
             facts,
         },
     );
-    assert_eq!(d.facts("@s3ils2ojazca73:e4").unwrap().label, "Archive");
+    assert_eq!(
+        d.facts("@s3ils2ojazca73:e4").unwrap(),
+        (
+            "FixtureApp",
+            &d.newest["FixtureApp"].facts["@s3ils2ojazca73:e4"]
+        )
+    );
     assert!(matches!(
         d.current("@solder1:e4"),
         Err(DriverError::Stale { fresh: None })

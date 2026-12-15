@@ -1,0 +1,11 @@
+# CLICKWING_TEST_ONLY. The control for AT-09: with the person's confirmation, Delete All runs.
+confirm = true
+has = ["Deleted: 1"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "click"
+label = "Delete All"
+expect = "executed"

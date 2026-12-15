@@ -19,9 +19,11 @@ unit:
 deny:  ## advisories, licences, crate sources
 	cargo deny check
 
-# The tests that need Accessibility and a real FixtureApp: every ignored test. Not run by CI.
+# The tests that need Accessibility and a real FixtureApp: every ignored test, then every
+# fixture scenario through the core with a scripted shell. Not run by CI.
 DRIVER := build/agent-desktop/$(shell awk '$$1=="version"{print $$2}' third_party/agent-desktop.lock)/aarch64/agent-desktop
 test-integration:
 	@test -x $(DRIVER) || { echo "missing $(DRIVER): unpack the pinned archive (third_party/agent-desktop.lock)"; exit 1; }
 	fixture/FixtureApp/build.sh
 	cargo test --workspace --locked -- --ignored
+	cargo run -q -p clickwing-cli --locked -- $(DRIVER) fixture/scenarios/*.toml

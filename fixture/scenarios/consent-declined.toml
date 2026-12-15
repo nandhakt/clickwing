@@ -1,0 +1,6 @@
+# CLICKWING_TEST_ONLY. An app the person has not allowed: declined, nothing is read.
+consent = false
+
+[[step]]
+op = "observe"
+expect = "denied_by_user"

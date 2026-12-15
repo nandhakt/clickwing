@@ -103,3 +103,22 @@ Planned, as the maintainer decided on 2026-12-15:
 
 - **Translations land before M20.** The consequential word list gets lists for macOS's main system languages, at least German, French, Spanish, Portuguese, Italian, Japanese, Chinese (simplified), Korean and Hindi, each marked "needs native check" until a native speaker has checked it. Languages written without spaces (Japanese, Chinese) will need matching within words; that comes with them. Until then `README.md`, and `docs/PRIVACY.md` when it is written (M23), say that the word list covers English first and that the default-button and caution rules apply in every language. The System Settings pane titles are English too, and get the same treatment.
 - **System dialog bundle IDs are confirmed in M20, under AT-12.** The processes that show password, Touch ID and permission prompts (`com.apple.SecurityAgent` and four others in `policy/protected.toml`) are listed from knowledge, not from a run on macOS 26.
+
+## D13. The session, the scenario runner, and what M6 found (2026-12-15)
+
+M6: `core/src/session.rs`, `cli/`, `fixture/`.
+
+- **The session is the one door to the driver.** The driver module stays private; `Session::observe` and `Session::act` classify every step with the gate, ask consent and confirmation through a `Shell` trait, and only then call the driver, which re-reads the target. What only the Mac shell can know or do is on that trait: an app's bundle ID and signing team, the person's answers, whether an element is a dialog's default button (`TargetProbe`, M14), and bringing an app forward. The bundle ID comes from the shell rather than from `list-apps`, because `launch` targets apps that are not running yet.
+- **The re-read compares role, label, frame and window only.** A field's text and focus change when the field is used; that does not make it another target.
+- **A ref the core did not hand out in this turn is `stale`,** not `invalid`, so the model reads again. Refs only ever name one element, so the driver's `AMBIGUOUS_TARGET` is a `driver_error`; a `driver_error` carries the driver's code, such as `TIMEOUT`.
+- **Two denials end the turn,** counting declined consent as well as declined confirmation.
+- **The address bar is not detected yet.** Return in a browser's text field gets the Return rule, which is the stricter one; the address-bar exception arrives with `TargetProbe` (M14).
+- **The scenario runner** (`cli/`, crate `clickwing-cli`, test only) opens FixtureApp on a page, runs a scenario's steps through the session with scripted answers, then quits FixtureApp. Each scenario is the core's half of a test: AT-06, AT-07 (declined), AT-09 (visible and hidden instructions, and the confirmed control), AT-10, AT-11, AT-16, declined consent, and the look-alike labels. The panels, their timer and hardware-only input are M14; the 20 model runs of AT-09 are M20; AT-04's `activate` is the shell's.
+- **The runner's one read outside the gate** is its oracle: a read-only snapshot with its own private folder, to wait for FixtureApp and to check its state at the end. It exists because the model's tree has no static text (below). It never acts.
+- **FixtureApp takes its page at launch** (`--page <name>`) rather than from a pop-up, because the driver refuses `select` on a pop-up button headless (`POLICY_DENIED`).
+- **Not yet built:** the test-only policy overlay that treats FixtureApp as a browser, which AT-17 and `fixture/pages/exfil.html` need; and the release build's check that nothing marked `CLICKWING_TEST_ONLY` reaches the bundle (M12, M22).
+
+Found in M6, for the maintainer to decide:
+
+- **`select` on a pop-up button is refused headless** (`POLICY_DENIED`), like `focus-window`. The contract's `select` op will fail on pop-ups in Background mode; lists and combo boxes were not tried.
+- **`snapshot -i` leaves out static text.** With `-i`, as the spec's read command has it, the model's tree has buttons and fields but no page text, mail bodies or labels such as "Deleted: 0". The recommendation is to read without `-i` for `observe`, and keep `-i` for the re-read. Not changed.
