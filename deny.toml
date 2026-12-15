@@ -1,5 +1,10 @@
 # cargo deny check: fails the build on known advisories, on licences outside this list,
 # and on crates from anywhere but crates.io.
+[graph]
+# ClickWing builds for Apple silicon Macs only (AGENTS.md, Platform). Crates that only another
+# platform would pull in, such as native-tls's OpenSSL on Linux, are never built and not checked.
+targets = ["aarch64-apple-darwin"]
+
 [licenses]
 # Only what a crate in Cargo.lock uses today. A new licence is added with the dependency that needs it.
 allow = [

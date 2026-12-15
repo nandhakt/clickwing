@@ -32,8 +32,11 @@ test-integration:
 	cargo test --workspace --locked -- --ignored
 	cargo run -q -p clickwing-cli --locked -- $(DRIVER) fixture/scenarios/*.toml
 
-# AT-03 and AT-13 on the person's own Claude Code: uses their plan, so never run by CI or by
-# test-integration. Needs what test-integration needs, minus SIGN_ID, and a signed-in claude.
+# AT-03 and AT-13 on a real engine, so never run by CI or by test-integration. By default the
+# person's own Claude Code (uses their plan; needs a signed-in claude). CLICKWING_ENGINE=anthropic,
+# openai or openrouter uses the key saved with `clickwing-cli --store-key <engine>` and is billed;
+# ollama needs Ollama running. CLICKWING_MODEL names the model. Needs what test-integration
+# needs, minus SIGN_ID.
 test-engine:
 	@test -x $(DRIVER) || { echo "missing $(DRIVER): unpack the pinned archive (third_party/agent-desktop.lock)"; exit 1; }
 	fixture/FixtureApp/build.sh

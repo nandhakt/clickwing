@@ -5,6 +5,8 @@
 //! One long-lived process per session. A turn is one JSON line in; it ends at the `result`
 //! event out. Every `system/init` is checked: exactly the four tools, and no hook event.
 
+use super::{Engine, PROMPT};
+pub use super::{EngineError, Status, TurnEnd};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
@@ -15,7 +17,6 @@ use std::time::{Duration, Instant};
 
 /// The first version with `--permission-prompts`.
 const MIN_VERSION: [u32; 3] = [2, 1, 259];
-const PROMPT: &str = include_str!("../../../../prompts/planner.md");
 /// The tool list every `system/init` must show, and nothing else.
 pub const TOOLS: [&str; 4] = [
     "mcp__clickwing__act",
@@ -25,14 +26,6 @@ pub const TOOLS: [&str; 4] = [
 ];
 /// A harness with no turn for this long is stopped, and started again on next use.
 const IDLE: Duration = Duration::from_secs(600);
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Status {
-    NotInstalled,
-    NotSignedIn,
-    Ready,
-    Failed(String),
-}
 
 /// Whether the person's `claude` can be used: new enough, and signed in.
 pub fn status(claude: &Path) -> Status {
@@ -69,23 +62,6 @@ pub struct Config {
     /// A private folder for the prompt, the MCP config and the empty working directory.
     pub run_dir: PathBuf,
     pub model: String,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum EngineError {
-    /// The conformance check failed: the engine is now off.
-    Conformance(String),
-    Failed(String),
-}
-
-/// How a turn ended.
-#[derive(Debug, Default)]
-pub struct TurnEnd {
-    /// The model's final answer, for the person.
-    pub answer: String,
-    pub is_error: bool,
-    /// The tools it called, in order.
-    pub tools_used: Vec<String>,
 }
 
 pub struct ClaudeCode {
@@ -210,6 +186,15 @@ impl ClaudeCode {
         let stdin = child.stdin.take().expect("piped");
         let out = BufReader::new(child.stdout.take().expect("piped"));
         Ok(Running { child, stdin, out })
+    }
+}
+
+impl Engine for ClaudeCode {
+    fn send_turn(&mut self, text: &str) -> Result<TurnEnd, EngineError> {
+        ClaudeCode::send_turn(self, text)
+    }
+    fn stop(&mut self) {
+        ClaudeCode::stop(self)
     }
 }
 

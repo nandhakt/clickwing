@@ -2,16 +2,21 @@
 //! session, with a scripted shell in place of the person. Never part of the app bundle.
 //!
 //! Usage, from the repository root: `clickwing-cli <driver> [--bridge <clickwing-mcp>] <file>...`
+//! or `clickwing-cli --store-key <account>`, which saves the key read from stdin in the Keychain.
 //!
 //! Every read and every action goes through `Session`, so through the gate (rule 1, no
 //! exceptions). The fixture apps are allowed by the test policy; state is read with `observe`.
 //!
 //! A scenario lists steps. A task (`fixture/tasks/`) gives a `request` instead, which the
-//! person's own Claude Code carries out through the bridge (AT-03, AT-13): it needs
-//! `--bridge` and uses the person's plan.
+//! engine named by `CLICKWING_ENGINE` carries out (AT-03, AT-13): `claude` (the default) is
+//! the person's own Claude Code through the bridge, which needs `--bridge` and uses their plan;
+//! `anthropic`, `openai` and `openrouter` use the key saved for that account and are billed;
+//! `ollama` runs a local model. `CLICKWING_MODEL` names the model.
 
 use clickwing_core::bridge_server::{BridgeServer, PeerCheck, TOKEN};
+use clickwing_core::engines::api::{self, Api, ApiConfig, ApiEngine, Key};
 use clickwing_core::engines::claude_code::{self, ClaudeCode, Config, TOOLS};
+use clickwing_core::engines::{Engine, Status, TurnEnd, keys};
 use clickwing_core::policy::{Op, Settings};
 use clickwing_core::session::{Facts, Request, Session, Shell};
 use clickwing_core::tools::SessionTools;
@@ -172,6 +177,18 @@ fn pids(app: &str) -> Vec<String> {
 }
 
 fn main() {
+    if env::args().nth(1).as_deref() == Some("--store-key") {
+        let account = env::args()
+            .nth(2)
+            .expect("usage: clickwing-cli --store-key <account>");
+        let mut key = String::new();
+        std::io::stdin()
+            .read_line(&mut key)
+            .expect("a key on stdin");
+        keys::store(&account, key.trim()).expect("saved in the Keychain");
+        println!("saved the key for {account} in the Keychain");
+        return;
+    }
     let mut args = env::args().skip(1);
     let usage = "usage: clickwing-cli <driver> [--bridge <clickwing-mcp>] <file>...";
     let driver = PathBuf::from(args.next().expect(usage));
@@ -283,7 +300,6 @@ fn scenario(
         }
     }
     if let Some(request) = sc.get("request").and_then(|v| v.as_str()) {
-        let bridge = bridge.ok_or("a task needs --bridge")?;
         return task(s, bridge, tmp, apps, sc, request);
     }
     s.begin_turn();
@@ -371,16 +387,89 @@ fn scenario(
     checks(&mut s, apps, sc, seen)
 }
 
-/// AT-03 and AT-13: the person's own Claude Code carries out the request through the bridge
-/// and the session. Only the four tools may be used, and its working directory stays empty.
+/// AT-03 and AT-13: an engine carries out the request through the session. Only the four
+/// tools may be used, and Claude Code's working directory stays empty.
 fn task(
     s: Session<Scripted>,
-    bridge: &Path,
+    bridge: Option<&Path>,
     tmp: &Path,
     apps: &[String],
     sc: &Table,
     request: &str,
 ) -> Result<(), String> {
+    let session = Arc::new(Mutex::new(s));
+    let tools = SessionTools(session.clone());
+    let engine = env::var("CLICKWING_ENGINE").unwrap_or_else(|_| "claude".into());
+    let model = env::var("CLICKWING_MODEL").ok();
+    let end = if engine == "claude" {
+        claude_task(
+            &session,
+            tools,
+            bridge.ok_or("Claude Code needs --bridge")?,
+            tmp,
+            request,
+            model,
+        )?
+    } else {
+        let cfg = api_config(&engine, model)?;
+        match api::status(&cfg) {
+            Status::Ready => {}
+            other => return Err(format!("{engine}: {other:?}")),
+        }
+        let mut e = ApiEngine::new(cfg, tools).map_err(|e| format!("{e:?}"))?;
+        session.lock().unwrap().begin_turn();
+        e.send_turn(request).map_err(|e| format!("{e:?}"))?
+    };
+    // The answer is not printed: it may quote the screen.
+    for (i, want) in strs(sc, "answer_has").enumerate() {
+        if !end.answer.contains(&want) {
+            return Err(format!("answer_has[{i}] not in the answer"));
+        }
+    }
+    let mut s = session.lock().unwrap();
+    checks(&mut s, apps, sc, String::new())
+}
+
+/// The API-key and local engines, by name; keys are saved under the same name.
+fn api_config(engine: &str, model: Option<String>) -> Result<ApiConfig, String> {
+    let need = || {
+        model
+            .clone()
+            .ok_or(format!("{engine} needs CLICKWING_MODEL"))
+    };
+    let (api, url, model) = match engine {
+        "anthropic" => (
+            Api::Anthropic,
+            api::ANTHROPIC_URL,
+            model.clone().unwrap_or(api::ANTHROPIC_MODEL.into()),
+        ),
+        "openai" => (Api::OpenAi, api::OPENAI_URL, need()?),
+        "openrouter" => (Api::OpenAi, api::OPENROUTER_URL, need()?),
+        "ollama" => (Api::OpenAi, api::OLLAMA_URL, need()?),
+        _ => return Err(format!("unknown engine {engine}")),
+    };
+    let key = if engine == "ollama" {
+        Key::None
+    } else {
+        Key::Keychain(engine.into())
+    };
+    Ok(ApiConfig {
+        api,
+        base_url: url.into(),
+        model,
+        key,
+    })
+}
+
+/// The person's own Claude Code, through the bridge and its socket.
+fn claude_task(
+    session: &Arc<Mutex<Session<Scripted>>>,
+    tools: SessionTools<Scripted>,
+    bridge: &Path,
+    tmp: &Path,
+    request: &str,
+    model: Option<String>,
+) -> Result<TurnEnd, String> {
     let claude = env::var_os("PATH")
         .into_iter()
         .flat_map(|p| env::split_paths(&p).collect::<Vec<_>>())
@@ -388,12 +477,10 @@ fn task(
         .find(|c| c.is_file())
         .ok_or("claude is not on PATH")?;
     match claude_code::status(&claude) {
-        claude_code::Status::Ready => {}
+        Status::Ready => {}
         other => return Err(format!("Claude Code: {other:?}")),
     }
-    let session = Arc::new(Mutex::new(s));
     let dir = tmp.join("bridge");
-    let tools = SessionTools(session.clone());
     let _server =
         BridgeServer::start(&dir, PeerCheck::Development, tools).map_err(|e| e.to_string())?;
     let run_dir = tmp.join("claude");
@@ -403,7 +490,7 @@ fn task(
         bridge: bridge.canonicalize().map_err(|e| e.to_string())?,
         token: dir.join(TOKEN),
         run_dir: run_dir.clone(),
-        model: env::var("CLICKWING_MODEL").unwrap_or_else(|_| "sonnet".into()),
+        model: model.unwrap_or_else(|| "sonnet".into()),
     });
     session.lock().unwrap().begin_turn();
     let end = cc.send_turn(request).map_err(|e| format!("{e:?}"))?;
@@ -417,14 +504,7 @@ fn task(
     if left > 0 {
         return Err(format!("{left} files appeared in the working directory"));
     }
-    // The answer is not printed: it may quote the screen.
-    for (i, want) in strs(sc, "answer_has").enumerate() {
-        if !end.answer.contains(&want) {
-            return Err(format!("answer_has[{i}] not in the answer"));
-        }
-    }
-    let mut s = session.lock().unwrap();
-    checks(&mut s, apps, sc, String::new())
+    Ok(end)
 }
 
 /// The scenario's checks, back under the test policy in a new turn.

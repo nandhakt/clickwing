@@ -24,7 +24,7 @@ static SHORTCUTS: LazyLock<Table> =
 static PROTECTED: LazyLock<Table> =
     LazyLock::new(|| load(include_str!("../../../policy/protected.toml")));
 /// ClickWing's own bundle ID, from its one spelling in `App.xcconfig`.
-static SELF_BUNDLE_ID: LazyLock<&str> = LazyLock::new(|| {
+pub(crate) static SELF_BUNDLE_ID: LazyLock<&str> = LazyLock::new(|| {
     let xcconfig = include_str!("../../../App.xcconfig");
     let line = xcconfig.lines().find_map(|l| l.strip_prefix("BUNDLE_ID"));
     line.and_then(|l| l.trim().strip_prefix('='))

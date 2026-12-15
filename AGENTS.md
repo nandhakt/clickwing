@@ -61,6 +61,7 @@ core/                   Rust crate clickwing-core: src/driver/ wraps agent-deskt
                         src/session.rs is the one door from a request through the gate to the driver (M6)
                         src/bridge_server/ is the socket the MCP bridge connects to (M7)
                         src/engines/claude_code/ runs the person's claude, boxed to four tools (M9);
+                        src/engines/api.rs is the API-key and Ollama engines, src/engines/keys.rs the Keychain (M10);
                         src/tools.rs validates each tool call and hands it to the session (M9)
 bridge/                 Rust binary clickwing-mcp: relays Claude Code's MCP messages to the socket, no logic (M7)
 cli/                    test only: clickwing-cli, the scripted shell that runs fixture/scenarios/ (M6) and fixture/tasks/ (M9)
@@ -85,7 +86,7 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | --- | --- |
 | `make test` | Everything CI runs: secret scan, the driver-door check, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` |
 | `make test-integration` | Builds FixtureApp, runs every ignored test (the ones that need Accessibility, AT-06 among them), then every scenario in `fixture/scenarios/`. Sends real key events (AT-29), so nobody may use the Mac while it runs. Needs Accessibility for the app running it, `SIGN_ID` set to the hash of a codesigning identity with a team (for AT-14), no FixtureApp already open, and the pinned driver unpacked in `build/agent-desktop/<version>/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`). Must pass on the dedicated Mac before a release and whenever the pin changes |
-| `make test-engine` | AT-03 and AT-13 on the person's own Claude Code: builds the bridge, then has Claude Code carry out each request in `fixture/tasks/`. Uses the maintainer's plan, so CI and `make test-integration` never run it; ask before running it. Needs a signed-in `claude` on `PATH` and what `make test-integration` needs except `SIGN_ID` |
+| `make test-engine` | AT-03 and AT-13 on a real engine: has it carry out each request in `fixture/tasks/`. By default the person's own Claude Code (needs a signed-in `claude` on `PATH`); `CLICKWING_ENGINE=anthropic`, `openai` or `openrouter` uses the key saved with `clickwing-cli --store-key <engine>`, and `ollama` a local Ollama; `CLICKWING_MODEL` names the model. Uses the maintainer's plan or a billed key, so CI and `make test-integration` never run it; ask before running it. Needs what `make test-integration` needs except `SIGN_ID` |
 | `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app`, `build/FixtureNotes.app` and `build/TargetProbe` |
 
 `make dev` and `make bench` arrive with the milestones that give them something to run (M12, M18). A test that needs Accessibility is marked `#[ignore]` with its reason, so `make test` and CI skip it and `make test-integration` runs it.
@@ -102,7 +103,8 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | M7 MCP bridge and authenticated socket | Done. AT-14 passes on the build Mac. CodeQL default setup is on; Swift is not scanned until M12 (`DECISIONS.md`, D16) |
 | After M7 | Rich text refusal and the front-app guard (D17). Bringing an app forward to type: the core's routing, gate question and pre-typing check, with AT-29's scenario (D18); one typing rule for web fields (D20); the panel is M14, the stop on input M15 |
 | M9 Claude Code engine | Done. AT-03 (10 of 10) and AT-13 pass on Claude Code with `make test-engine` (`DECISIONS.md`, D19) |
-| M10 to M23 | Not started. M8 was removed with Codex |
+| M10 API-key and Ollama engines, keys in Keychain | Built. AT-24 passes on the build Mac. AT-03 on these engines waits for a run the maintainer approves (`DECISIONS.md`, D21) |
+| M11 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 
