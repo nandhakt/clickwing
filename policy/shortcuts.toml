@@ -1,0 +1,16 @@
+# Tier 3: key combinations that need confirmation, in any app (spec: Policy gate, Shortcuts).
+# Written as modifiers and a key joined by "+"; modifier order and side (lcmd, rcmd) do not
+# matter. Return and Enter have their own rules in consequential.toml.
+version = 1
+id = "C-SHORTCUT"
+combos = [
+  "cmd+delete",             # move to Trash, delete
+  "cmd+shift+delete",       # empty Trash
+  "cmd+alt+shift+delete",   # empty Trash without asking
+  "cmd+q",                  # quit
+  "cmd+alt+escape",         # force quit
+  "cmd+shift+q",            # log out
+  "cmd+alt+shift+q",        # log out without asking
+  "cmd+ctrl+q",             # lock the screen
+  "cmd+return",             # send, in many apps
+]

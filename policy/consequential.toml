@@ -1,0 +1,81 @@
+# Tier 3: these actions need the person's confirmation every time (spec: Policy gate).
+# Each rule's id is written to the action log when it fires; ids never hold screen content.
+# Changes here need the maintainer's review (CODEOWNERS). Every rule has cases in cases.toml.
+version = 1
+
+# Apps by kind, by bundle ID: the Return, terminal and caution rules use them.
+[apps]
+terminal = [
+  "com.apple.Terminal",
+  "com.googlecode.iterm2",
+  "dev.warp.Warp-Stable",
+  "com.mitchellh.ghostty",
+  "net.kovidgoyal.kitty",
+  "org.alacritty",
+  "com.github.wez.wezterm",
+]
+mail = [
+  "com.apple.mail",
+  "com.microsoft.Outlook",
+  "com.readdle.smartemail-Mac",
+  "com.mimestream.Mimestream",
+]
+messaging = [
+  "com.apple.MobileSMS",
+  "com.tinyspeck.slackmacgap",
+  "com.hnc.Discord",
+  "net.whatsapp.WhatsApp",
+  "ru.keepcoder.Telegram",
+  "org.whispersystems.signal-desktop",
+  "com.microsoft.teams2",
+]
+browser = [
+  "com.apple.Safari",
+  "com.google.Chrome",
+  "org.mozilla.firefox",
+  "com.microsoft.edgemac",
+  "com.brave.Browser",
+  "company.thebrowser.Browser",
+  "com.operasoftware.Opera",
+  "com.vivaldi.Vivaldi",
+]
+
+# The target's label (title or accessibility description) holds one of these, as whole words,
+# in any case. Menu items are matched the same way. English only for now: DECISIONS.md, D12.
+[label]
+id = "C-LABEL"
+words = [
+  "send", "submit", "post", "publish", "pay", "buy", "order", "delete", "remove", "erase",
+  "empty", "discard", "transfer", "share", "invite", "sign", "install", "uninstall", "allow",
+  "grant", "authorize", "sign out", "reset", "merge", "deploy", "confirm",
+]
+
+# The default button of any sheet, dialog or alert, whatever its label (from TargetProbe),
+# and Return pressed inside one, which presses that button.
+[default_button]
+id = "C-DEFAULT"
+
+# Return or Enter, with or without modifiers, in mail and messaging apps, and in any browser
+# text field other than the address bar.
+[return_key]
+id = "C-RETURN"
+
+# Every Return in a terminal app. The confirmation shows the exact line that will run.
+[terminal]
+id = "C-TERMINAL"
+
+# Return in a browser's address bar when the address has a query string or fragment, or is
+# longer than max_length. Shorter addresses and search terms are tier 1.
+[address_bar]
+id = "C-URL"
+max_length = 64
+
+# Any edit in System Settings.
+[system_settings]
+id = "C-SETTINGS"
+bundle_id = "com.apple.systempreferences"
+
+# Once a turn has read a browser, mail or messaging app, tier 2 actions in any other app are
+# raised to tier 3 until the turn ends. On by default; the person can switch it off.
+[caution]
+id = "C-CAUTION"

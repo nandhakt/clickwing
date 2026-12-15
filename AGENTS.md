@@ -57,9 +57,10 @@ What exists today. The full planned layout is in the spec, under "Repository, bu
 ```text
 App.xcconfig            BUNDLE_ID, the one place the bundle ID is set
 Cargo.toml              the workspace; rust-toolchain.toml pins Rust; deny.toml sets the dependency rules
-core/                   Rust crate clickwing-core: src/driver/ wraps agent-desktop (M4); the gate comes in M5
+core/                   Rust crate clickwing-core: src/driver/ wraps agent-desktop (M4); src/policy/ is the gate (M5)
 design/replacekit/      DESIGN.md (binding), tokens.json, LICENSE.md, logos/
 docs/                   PHASE0.md: what phase 0 found, the two manual checks included
+policy/                 the gate's rules (consequential, shortcuts, protected) and cases.toml, its table of cases
 fixture/FixtureApp/     the test window the driver reads and clicks (minimal; M6 completes it)
 specs/                  the build spec and its one-page summary
 spike/                  phase 0 throwaway scripts and the signed test app; not shipped
@@ -85,7 +86,8 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | M1, M2 (phase 0) | Done, with both manual checks: see `docs/PHASE0.md`, Manual checks |
 | M3 Repository skeleton, CI, rule files | Done |
 | M4 Driver wrapper | Done. AT-06 passes on the build Mac |
-| M5 to M23 | Not started. M8 was removed with Codex |
+| M5 Policy gate | Done. All cases in `policy/cases.toml` pass |
+| M6 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 

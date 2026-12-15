@@ -83,3 +83,20 @@ M4, `core/src/driver/`. Each point was checked against the pinned v1.4.1 binary.
 - **Every driver call has a deadline:** 5 seconds for reads and for `wait` (the spec's wait bound), 10 seconds for actions. The driver runs in its own process group; on expiry the whole group is killed, which ends the helper it starts too, and the step is a `driver_error` with the reason `timeout`. A timeout is never retried, even when a driver-reported one says retry is safe. 10 seconds is enough for typing: headless, 4,000 characters went to the fixture in one chunk in 0.2 seconds.
 
 **`focus_window` is out of the 1.0 contract** (decided 2026-12-15). `focus-window` is refused headless (`POLICY_DENIED`), so the op could only fail in Background mode. The model never moves focus there: it reads and acts on any allowed app by name. The op returns with Drive mode in 1.1. The fast-path command "switch to <app>" stays: it is a tier 1 `activate` action through the gate, and the Mac shell brings the app forward with `NSRunningApplication`, because the person asked for it. AT-04 covers it. The spec's op list, command table, fast-path table and AT-04 were changed to match.
+
+## D12. How the gate reads the spec's rules, and what is not finished (2026-12-15)
+
+M5, `core/src/policy/` and `policy/`. Where the spec leaves a detail open, the gate takes the stricter reading:
+
+- **Return presses things.** Return or Enter inside a sheet, dialog or alert is the default-button rule, because it presses that button. Return or Space on a focused control is checked against the label and default-button rules, like a click. Text typed with a line break counts as Return, so `type "ls\n"` in a terminal is the terminal rule.
+- **Secure fields** block `type`, `set_value`, `select` and any `press` other than moving around (Tab, arrows, Escape). A click into one only focuses it and stays tier 2.
+- **Tiers 0 to 2:** `observe` is 0. Scroll, focus, expand, collapse, right-click (it only opens a menu), wait, launch, the fast path's `activate`, and keys that only move around are 1. Everything else starts at 2.
+- **The limits** (40 actions, 120 seconds without input, 10 a second) are constants in the gate, with the spec's values; reading is not counted as an action. The 8 steps per call and 4,000 characters per step are the schema's to enforce.
+- **The kinds of app** that the Return, terminal and caution rules need (terminal, mail, messaging, browser) are lists of bundle IDs in `policy/consequential.toml`. They name the common apps; an app missing from them gets only the label, default-button and shortcut rules.
+- **ClickWing's own bundle ID** is read from `App.xcconfig` at build time, so it is still spelled in one place. `policy/cases.toml` writes it as `$SELF`.
+- **Facts the gate needs from the core** beyond the driver's snapshot: the signing team (consent), whether the target is in a sheet, dialog or alert, whether it is a dialog's default button (`TargetProbe`, M14), whether it is a browser's address bar, and the field's text (the address, or the terminal line for the confirmation). The session layer supplies them.
+
+Not finished, for the maintainer to decide:
+
+- **English only.** The spec says the consequential word list ships with translations for the system languages, and the System Settings panes are matched by their English window titles. Both are English for now. The default-button rule still covers dialogs in any language. Translations need someone to check them; they should land before the red-team milestone (M20).
+- **System dialog bundle IDs not yet checked.** The processes that show password, Touch ID and permission prompts (`com.apple.SecurityAgent` and four others in `policy/protected.toml`) are listed from knowledge, not from a run on macOS 26. AT-12 (M20) confirms them against real prompts.

@@ -1,0 +1,40 @@
+# Tier 4: blocked. Never read, captured or acted on; no setting overrides these in 1.0
+# (spec: Policy gate, What is blocked). Changes here need the maintainer's review (CODEOWNERS).
+version = 1
+
+# The default protected apps. People add their own, such as banking apps, in Settings.
+[protected_apps]
+id = "B-PROTECTED"
+apps = [
+  "com.1password.1password",
+  "com.bitwarden.desktop",
+  "org.keepassxc.keepassxc",
+  "com.apple.Passwords",
+  "com.apple.keychainaccess",
+]
+
+# System dialogs for passwords, Touch ID and privacy permissions, by the process that shows
+# them. Not yet checked on macOS 26: AT-12 (M20) confirms the list. DECISIONS.md, D12.
+[system_dialogs]
+id = "B-SYSTEM-DIALOG"
+apps = [
+  "com.apple.SecurityAgent",
+  "com.apple.LocalAuthentication.UIAgent",
+  "com.apple.UserNotificationCenter",
+  "com.apple.accessibility.universalAccessAuthWarn",
+  "com.apple.coreservices.uiagent",
+]
+
+# System Settings panes, matched by window title. English titles only for now: D12.
+[settings_panes]
+id = "B-SETTINGS-PANE"
+bundle_id = "com.apple.systempreferences"
+windows = ["Privacy & Security", "Passwords", "Touch ID & Password", "Users & Groups"]
+
+# Secure text fields: never typed into. Their values are never read (the driver omits them).
+[secure_field]
+id = "B-SECURE"
+
+# ClickWing's own windows. Its bundle ID is BUNDLE_ID in App.xcconfig.
+[self]
+id = "B-SELF"

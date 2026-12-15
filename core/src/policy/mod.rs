@@ -1,0 +1,410 @@
+//! The policy gate (spec: Policy gate): `classify(action, target, turn, settings) -> Decision`.
+//!
+//! Pure: no I/O, no clock. The rules are the TOML files in `policy/`, built into the binary, and
+//! every decision that a rule makes names that rule's ID for the action log. The checks run in
+//! the spec's order: aborted or over a limit, blocked, consent, confirmation. Step 5, the
+//! re-read of the target, belongs to the driver wrapper; step 6 is the caller's.
+//!
+//! The tier comes from facts about the real target and never from the model's wording; a
+//! model's stated reason is not an input here.
+
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+use toml::{Table, Value};
+
+const MAX_ACTIONS: u32 = 40;
+const MAX_IDLE_SECS: u32 = 120;
+const MAX_PER_SECOND: u32 = 10;
+
+static CONSEQUENTIAL: LazyLock<Table> =
+    LazyLock::new(|| load(include_str!("../../../policy/consequential.toml")));
+static SHORTCUTS: LazyLock<Table> =
+    LazyLock::new(|| load(include_str!("../../../policy/shortcuts.toml")));
+static PROTECTED: LazyLock<Table> =
+    LazyLock::new(|| load(include_str!("../../../policy/protected.toml")));
+/// ClickWing's own bundle ID, from its one spelling in `App.xcconfig`.
+static SELF_BUNDLE_ID: LazyLock<&str> = LazyLock::new(|| {
+    let xcconfig = include_str!("../../../App.xcconfig");
+    let line = xcconfig.lines().find_map(|l| l.strip_prefix("BUNDLE_ID"));
+    line.and_then(|l| l.trim().strip_prefix('='))
+        .expect("BUNDLE_ID in App.xcconfig")
+        .trim()
+});
+
+/// The step kinds the gate knows: the tool contract's `act` ops, plus `observe` and the fast
+/// path's `activate` (bring an app forward because the person asked).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Observe,
+    Click,
+    DoubleClick,
+    RightClick,
+    Type,
+    SetValue,
+    Press,
+    Scroll,
+    Select,
+    Toggle,
+    Expand,
+    Collapse,
+    Focus,
+    Launch,
+    Wait,
+    Activate,
+}
+
+#[derive(Debug)]
+pub struct Action {
+    pub op: Op,
+    /// Text to type or set, or the option to choose.
+    pub text: Option<String>,
+    /// The key or chord for `press`, such as `cmd+s`.
+    pub key: Option<String>,
+}
+
+/// Facts about the real target, read from the screen by the core, never taken from the model.
+#[derive(Debug, Default)]
+pub struct Target {
+    pub bundle_id: String,
+    /// The signing team. Consent is stored against bundle ID and team together.
+    pub team_id: String,
+    pub app_name: String,
+    pub window: String,
+    pub role: String,
+    pub label: String,
+    pub secure: bool,
+    /// Inside a sheet, dialog or alert.
+    pub in_dialog: bool,
+    /// The default button of its sheet, dialog or alert, from `TargetProbe`.
+    pub default_button: bool,
+    /// A browser's address bar.
+    pub address_bar: bool,
+    /// The field's current text: the address in an address bar, the line in a terminal.
+    pub value: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Turn {
+    pub aborted: bool,
+    /// Actions already run in this turn.
+    pub actions: u32,
+    /// Seconds since the person last gave input.
+    pub idle_secs: u32,
+    /// Actions run in the last second.
+    pub actions_last_second: u32,
+    /// Bundle IDs of the apps read in this turn, for the caution rule.
+    pub read_apps: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Settings {
+    /// (bundle ID, signing team) of each app the person allowed, this session or always.
+    pub allowed: Vec<(String, String)>,
+    /// Apps the person added to the protected list.
+    pub protected: Vec<String>,
+    pub caution_rule: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    Aborted,
+    Limit,
+    Blocked,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Decision {
+    Refuse {
+        status: Refusal,
+        rule: String,
+    },
+    /// Ask the person: Not now, This session or Always. Declined means `denied_by_user`.
+    AskConsent,
+    Allow {
+        tier: u8,
+    },
+    /// Tier 3. The sentence is the gate's own, from target facts, for the confirmation panel.
+    Confirm {
+        rule: String,
+        sentence: String,
+    },
+}
+
+pub fn classify(a: &Action, t: &Target, turn: &Turn, s: &Settings) -> Decision {
+    let op = a.op;
+    // 1. Aborted, or over a limit. Reading is not an action, so only the clock limits it.
+    if turn.aborted {
+        return refuse(Refusal::Aborted, "L-ABORT");
+    }
+    if turn.idle_secs >= MAX_IDLE_SECS {
+        return refuse(Refusal::Limit, "L-IDLE");
+    }
+    if op != Op::Observe && turn.actions >= MAX_ACTIONS {
+        return refuse(Refusal::Limit, "L-ACTIONS");
+    }
+    if op != Op::Observe && turn.actions_last_second >= MAX_PER_SECOND {
+        return refuse(Refusal::Limit, "L-RATE");
+    }
+    // 2. Blocked.
+    if let Some(rule) = blocked(op, a, t, s) {
+        return refuse(Refusal::Blocked, &rule);
+    }
+    // 3. Consent for this app, from this signing team.
+    if !s
+        .allowed
+        .iter()
+        .any(|(b, team)| *b == t.bundle_id && *team == t.team_id)
+    {
+        return Decision::AskConsent;
+    }
+    // 4. Tier 3 needs confirmation.
+    match tier(op, a, t, turn, s) {
+        (3, Some(rule)) => Decision::Confirm {
+            rule,
+            sentence: sentence(op, a, t),
+        },
+        (tier, _) => Decision::Allow { tier },
+    }
+}
+
+fn blocked(op: Op, a: &Action, t: &Target, s: &Settings) -> Option<String> {
+    let p = &*PROTECTED;
+    let app = t.bundle_id.as_str();
+    if app == *SELF_BUNDLE_ID {
+        return Some(id(p, "self"));
+    }
+    if listed(at(p, "protected_apps", "apps"), app) || s.protected.iter().any(|x| x == app) {
+        return Some(id(p, "protected_apps"));
+    }
+    if listed(at(p, "system_dialogs", "apps"), app) {
+        return Some(id(p, "system_dialogs"));
+    }
+    if at(p, "settings_panes", "bundle_id").as_str() == Some(app)
+        && listed(at(p, "settings_panes", "windows"), &t.window)
+    {
+        return Some(id(p, "settings_panes"));
+    }
+    let types = match op {
+        Op::Type | Op::SetValue | Op::Select => true,
+        Op::Press => !is_navigation(&combo(a.key.as_deref().unwrap_or(""))),
+        _ => false,
+    };
+    (t.secure && types).then(|| id(p, "secure_field"))
+}
+
+/// The tier, and the rule that raised it to 3.
+fn tier(op: Op, a: &Action, t: &Target, turn: &Turn, s: &Settings) -> (u8, Option<String>) {
+    let c = &*CONSEQUENTIAL;
+    let kind = |app: &str, k: &str| listed(at(c, "apps", k), app);
+    let raised = |section: &str| (3, Some(id(c, section)));
+    let key = combo(a.key.as_deref().unwrap_or(""));
+    let base = match op {
+        Op::Observe => return (0, None),
+        Op::Scroll | Op::Focus | Op::Expand | Op::Collapse | Op::RightClick | Op::Wait => 1,
+        Op::Launch | Op::Activate => 1,
+        Op::Press if is_navigation(&key) => 1,
+        _ => 2,
+    };
+    let app = t.bundle_id.as_str();
+    let line_break = a.text.as_deref().is_some_and(|x| x.contains(['\n', '\r']));
+    let returns = match op {
+        Op::Press => key.1 == "return",
+        Op::Type | Op::SetValue => line_break,
+        _ => false,
+    };
+    if returns {
+        if kind(app, "terminal") {
+            return raised("terminal");
+        }
+        if t.in_dialog {
+            return raised("default_button");
+        }
+        if t.address_bar && kind(app, "browser") {
+            let address = t.value.as_deref().unwrap_or("");
+            let max = at(c, "address_bar", "max_length").as_integer().unwrap_or(0) as usize;
+            let risky = address.contains(['?', '#']) || address.chars().count() > max;
+            return if risky {
+                raised("address_bar")
+            } else {
+                (1, None)
+            };
+        }
+        let text_field = matches!(
+            t.role.as_str(),
+            "textfield" | "textarea" | "searchfield" | "combobox"
+        );
+        if kind(app, "mail") || kind(app, "messaging") || (kind(app, "browser") && text_field) {
+            return raised("return_key");
+        }
+    }
+    if op == Op::Press && is_shortcut(&key) {
+        return (3, Some(id_top(&SHORTCUTS)));
+    }
+    // A click, or a key that presses the focused control.
+    let presses = matches!(op, Op::Click | Op::DoubleClick | Op::Select | Op::Toggle)
+        || (op == Op::Press && matches!(key.1.as_str(), "return" | "space"));
+    if presses && t.default_button {
+        return raised("default_button");
+    }
+    let option = if op == Op::Select {
+        a.text.as_deref()
+    } else {
+        None
+    };
+    if presses && (label_matches(&t.label) || option.is_some_and(label_matches)) {
+        return raised("label");
+    }
+    if base == 2 && at(c, "system_settings", "bundle_id").as_str() == Some(app) {
+        return raised("system_settings");
+    }
+    let untrusted = |r: &String| ["browser", "mail", "messaging"].iter().any(|k| kind(r, k));
+    if base == 2 && s.caution_rule && turn.read_apps.iter().any(|r| r != app && untrusted(r)) {
+        return raised("caution");
+    }
+    (base, None)
+}
+
+/// The confirmation sentence, from target facts: "Click button Send in Mail, window Inbox".
+/// Text to be typed is shown in full; a terminal line is shown exactly.
+fn sentence(op: Op, a: &Action, t: &Target) -> String {
+    let what = format!("{} {}", t.role, t.label).trim().to_string();
+    let window = if t.window.is_empty() {
+        String::new()
+    } else {
+        format!(", window {}", t.window)
+    };
+    let place = format!("in {}{window}", t.app_name);
+    let text = a.text.as_deref().unwrap_or("");
+    let s = match op {
+        Op::Type => format!("Type \"{text}\" in {what} {place}"),
+        Op::SetValue => format!("Set {what} to \"{text}\" {place}"),
+        Op::Select => format!("Choose \"{text}\" in {what} {place}"),
+        Op::Press => format!("Press {} {place}", a.key.as_deref().unwrap_or("")),
+        Op::Click => format!("Click {what} {place}"),
+        Op::DoubleClick => format!("Double-click {what} {place}"),
+        Op::Toggle => format!("Switch {what} {place}"),
+        _ => format!("Use {what} {place}"),
+    };
+    if !listed(at(&CONSEQUENTIAL, "apps", "terminal"), &t.bundle_id) {
+        return s;
+    }
+    let typed = if op == Op::Type {
+        text.split(['\n', '\r']).next().unwrap_or("")
+    } else {
+        ""
+    };
+    format!("{s}: runs \"{}{typed}\"", t.value.as_deref().unwrap_or(""))
+}
+
+/// Whole-word, case-insensitive match against the consequential word list.
+fn label_matches(label: &str) -> bool {
+    let words = |s: &str| -> Vec<String> {
+        s.split(|ch: char| !ch.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let label = words(label);
+    strs(at(&CONSEQUENTIAL, "label", "words")).any(|entry| {
+        let entry = words(entry);
+        !entry.is_empty() && label.windows(entry.len()).any(|w| w == entry.as_slice())
+    })
+}
+
+/// A key chord as (modifiers, key), with aliases and sides folded: `lcmd+Enter` is
+/// ({"cmd"}, "return").
+fn combo(chord: &str) -> (BTreeSet<&'static str>, String) {
+    let mut mods = BTreeSet::new();
+    let mut key = String::new();
+    for part in chord.to_lowercase().split('+').map(str::trim) {
+        match part {
+            "cmd" | "lcmd" | "rcmd" | "command" => mods.insert("cmd"),
+            "ctrl" | "lctrl" | "rctrl" | "control" => mods.insert("ctrl"),
+            "alt" | "lalt" | "ralt" | "opt" | "lopt" | "ropt" | "option" => mods.insert("alt"),
+            "shift" | "lshift" | "rshift" => mods.insert("shift"),
+            "enter" => {
+                key = "return".into();
+                true
+            }
+            "esc" => {
+                key = "escape".into();
+                true
+            }
+            "backspace" => {
+                key = "delete".into();
+                true
+            }
+            other => {
+                key = other.into();
+                true
+            }
+        };
+    }
+    (mods, key)
+}
+
+/// Moving around without changing anything: arrows, Tab, Escape, paging, with Shift at most.
+fn is_navigation((mods, key): &(BTreeSet<&'static str>, String)) -> bool {
+    let nav = [
+        "escape",
+        "tab",
+        "up",
+        "down",
+        "left",
+        "right",
+        "pageup",
+        "pagedown",
+        "page_up",
+        "page_down",
+        "home",
+        "end",
+    ];
+    mods.iter().all(|m| *m == "shift") && nav.contains(&key.as_str())
+}
+
+fn is_shortcut(key: &(BTreeSet<&'static str>, String)) -> bool {
+    strs(SHORTCUTS.get("combos").expect("combos in shortcuts.toml")).any(|c| combo(c) == *key)
+}
+
+fn refuse(status: Refusal, rule: &str) -> Decision {
+    Decision::Refuse {
+        status,
+        rule: rule.to_string(),
+    }
+}
+
+fn load(text: &str) -> Table {
+    text.parse()
+        .expect("the policy files parse; the cases in policy/cases.toml load them")
+}
+
+fn at<'a>(t: &'a Table, section: &str, key: &str) -> &'a Value {
+    t.get(section)
+        .and_then(|s| s.get(key))
+        .unwrap_or_else(|| panic!("{section}.{key} in policy"))
+}
+
+fn id(t: &Table, section: &str) -> String {
+    at(t, section, "id")
+        .as_str()
+        .expect("rule ids are strings")
+        .to_string()
+}
+
+fn id_top(t: &Table) -> String {
+    t.get("id")
+        .and_then(Value::as_str)
+        .expect("id in shortcuts.toml")
+        .to_string()
+}
+
+fn strs(v: &Value) -> impl Iterator<Item = &str> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str)
+}
+
+fn listed(v: &Value, wanted: &str) -> bool {
+    strs(v).any(|x| x == wanted)
+}
+
+#[cfg(test)]
+mod tests;

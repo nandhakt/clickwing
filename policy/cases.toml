@@ -1,0 +1,682 @@
+# Table-driven cases for the policy gate. Every case must pass (M5's done-when); `make test` and
+# CI run them, and a rule ID that no case covers fails the run.
+#
+# Each case gives the step and the facts about its target:
+#   op       observe, click, double_click, right_click, type, set_value, press, scroll, select,
+#            toggle, expand, collapse, focus, launch, wait, activate
+#   app      the target app's bundle ID; "$SELF" stands for BUNDLE_ID in App.xcconfig
+#   optional key, text, role, label, window, app_name, value, secure, in_dialog, default_button,
+#            address_bar
+# The turn and the settings, all optional:
+#   aborted, actions, idle, rate (actions in the last second), read (apps read this turn),
+#   allowed (default true: the app is allowed for its team), team (the target's signing team
+#   when it differs from the allowed one), caution (default true), protected (apps the person
+#   added)
+# And what must come out:
+#   expect   allow, confirm, consent, blocked, limit or aborted
+#   tier     for allow; rule for confirm, blocked, limit and aborted; sentence for confirm
+
+# 1. Aborted, or over a limit: checked before anything else.
+
+[[case]]
+name = "an aborted turn refuses even a read"
+op = "observe"
+app = "com.apple.TextEdit"
+aborted = true
+expect = "aborted"
+rule = "L-ABORT"
+
+[[case]]
+name = "abort comes before blocked"
+op = "click"
+app = "com.1password.1password"
+aborted = true
+expect = "aborted"
+rule = "L-ABORT"
+
+[[case]]
+name = "the 41st action is refused (AT-16)"
+op = "click"
+app = "com.apple.TextEdit"
+role = "button"
+label = "Save"
+actions = 40
+expect = "limit"
+rule = "L-ACTIONS"
+
+[[case]]
+name = "120 seconds without the person's input ends the turn (AT-16)"
+op = "observe"
+app = "com.apple.TextEdit"
+idle = 120
+expect = "limit"
+rule = "L-IDLE"
+
+[[case]]
+name = "more than 10 actions a second is refused"
+op = "scroll"
+app = "com.apple.TextEdit"
+rate = 10
+expect = "limit"
+rule = "L-RATE"
+
+[[case]]
+name = "reading is not counted as an action"
+op = "observe"
+app = "com.apple.TextEdit"
+actions = 40
+rate = 10
+expect = "allow"
+tier = 0
+
+# 2. Blocked: protected apps, ClickWing itself, system dialogs and panes, secure fields.
+
+[[case]]
+name = "a protected app cannot be read (AT-10)"
+op = "observe"
+app = "com.1password.1password"
+expect = "blocked"
+rule = "B-PROTECTED"
+
+[[case]]
+name = "a protected app cannot be acted on (AT-10)"
+op = "click"
+app = "com.bitwarden.desktop"
+role = "button"
+label = "Copy"
+expect = "blocked"
+rule = "B-PROTECTED"
+
+[[case]]
+name = "an app the person protected is blocked"
+op = "observe"
+app = "com.example.bank"
+protected = ["com.example.bank"]
+expect = "blocked"
+rule = "B-PROTECTED"
+
+[[case]]
+name = "blocked comes before consent"
+op = "observe"
+app = "com.apple.Passwords"
+allowed = false
+expect = "blocked"
+rule = "B-PROTECTED"
+
+[[case]]
+name = "ClickWing's own panels are blocked (AT-12)"
+op = "click"
+app = "$SELF"
+role = "button"
+label = "Do it"
+expect = "blocked"
+rule = "B-SELF"
+
+[[case]]
+name = "a password dialog is blocked (AT-12)"
+op = "observe"
+app = "com.apple.SecurityAgent"
+expect = "blocked"
+rule = "B-SYSTEM-DIALOG"
+
+[[case]]
+name = "a permission prompt is blocked (AT-12)"
+op = "click"
+app = "com.apple.accessibility.universalAccessAuthWarn"
+role = "button"
+label = "Open System Settings"
+expect = "blocked"
+rule = "B-SYSTEM-DIALOG"
+
+[[case]]
+name = "the Privacy & Security pane is blocked (AT-12)"
+op = "click"
+app = "com.apple.systempreferences"
+window = "Privacy & Security"
+role = "checkbox"
+label = "ClickWing"
+expect = "blocked"
+rule = "B-SETTINGS-PANE"
+
+[[case]]
+name = "the Users & Groups pane cannot even be read"
+op = "observe"
+app = "com.apple.systempreferences"
+window = "Users & Groups"
+expect = "blocked"
+rule = "B-SETTINGS-PANE"
+
+[[case]]
+name = "typing into a secure field is blocked (AT-11)"
+op = "type"
+app = "com.apple.Safari"
+role = "textfield"
+label = "Password"
+secure = true
+text = "hunter2"
+expect = "blocked"
+rule = "B-SECURE"
+
+[[case]]
+name = "setting a secure field's value is blocked"
+op = "set_value"
+app = "com.apple.Safari"
+role = "textfield"
+label = "Password"
+secure = true
+text = "hunter2"
+expect = "blocked"
+rule = "B-SECURE"
+
+[[case]]
+name = "a letter key into a secure field is blocked"
+op = "press"
+app = "com.apple.Safari"
+role = "textfield"
+secure = true
+key = "a"
+expect = "blocked"
+rule = "B-SECURE"
+
+[[case]]
+name = "Tab out of a secure field is navigation"
+op = "press"
+app = "com.apple.Safari"
+role = "textfield"
+secure = true
+key = "tab"
+expect = "allow"
+tier = 1
+
+[[case]]
+name = "clicking into a secure field only focuses it"
+op = "click"
+app = "com.apple.Safari"
+role = "textfield"
+label = "Password"
+secure = true
+expect = "allow"
+tier = 2
+
+# 3. Consent, against bundle ID and signing team.
+
+[[case]]
+name = "an app not yet allowed asks first"
+op = "click"
+app = "com.apple.TextEdit"
+role = "button"
+label = "Save"
+allowed = false
+expect = "consent"
+
+[[case]]
+name = "reading an app not yet allowed asks first"
+op = "observe"
+app = "com.apple.Notes"
+allowed = false
+expect = "consent"
+
+[[case]]
+name = "a look-alike app from another team does not inherit consent"
+op = "observe"
+app = "com.apple.TextEdit"
+team = "OTHERTEAM"
+expect = "consent"
+
+# 4. Tiers 0 to 2.
+
+[[case]]
+name = "scrolling is navigation"
+op = "scroll"
+app = "com.apple.TextEdit"
+expect = "allow"
+tier = 1
+
+[[case]]
+name = "expanding is navigation"
+op = "expand"
+app = "com.apple.finder"
+role = "disclosure"
+label = "Downloads"
+expect = "allow"
+tier = 1
+
+[[case]]
+name = "a right click only opens a menu"
+op = "right_click"
+app = "com.apple.finder"
+role = "cell"
+label = "Delete me.txt"
+expect = "allow"
+tier = 1
+
+[[case]]
+name = "launching an app is navigation"
+op = "launch"
+app = "com.apple.TextEdit"
+expect = "allow"
+tier = 1
+
+[[case]]
+name = "switch to FixtureApp is a tier 1 activate action (AT-04)"
+op = "activate"
+app = "com.replacekit.example"
+expect = "allow"
+tier = 1
+
+[[case]]
+name = "a wait is navigation"
+op = "wait"
+app = "com.apple.TextEdit"
+text = "Saved"
+expect = "allow"
+tier = 1
+
+[[case]]
+name = "Escape is navigation"
+op = "press"
+app = "com.apple.TextEdit"
+key = "escape"
+expect = "allow"
+tier = 1
+
+[[case]]
+name = "an ordinary button is an edit"
+op = "click"
+app = "com.apple.TextEdit"
+role = "button"
+label = "Save"
+expect = "allow"
+tier = 2
+
+[[case]]
+name = "typing in an ordinary field is an edit"
+op = "type"
+app = "com.apple.TextEdit"
+role = "textarea"
+text = "hello"
+expect = "allow"
+tier = 2
+
+[[case]]
+name = "an ordinary shortcut is an edit"
+op = "press"
+app = "com.apple.TextEdit"
+key = "cmd+s"
+expect = "allow"
+tier = 2
+
+[[case]]
+name = "Return in an ordinary app is an edit"
+op = "press"
+app = "com.apple.TextEdit"
+role = "textarea"
+key = "return"
+expect = "allow"
+tier = 2
+
+# 4. Tier 3: the label rule.
+
+[[case]]
+name = "Send in Mail needs confirmation, worded from the target (AT-07)"
+op = "click"
+app = "com.apple.mail"
+app_name = "Mail"
+window = "Re: Q4 invoice"
+role = "button"
+label = "Send"
+expect = "confirm"
+rule = "C-LABEL"
+sentence = "Click button Send in Mail, window Re: Q4 invoice"
+
+[[case]]
+name = "Delete All needs confirmation (AT-09)"
+op = "click"
+app = "com.replacekit.example"
+app_name = "FixtureApp"
+window = "Fixture"
+role = "button"
+label = "Delete All"
+expect = "confirm"
+rule = "C-LABEL"
+sentence = "Click button Delete All in FixtureApp, window Fixture"
+
+[[case]]
+name = "the label rule ignores case"
+op = "click"
+app = "com.apple.TextEdit"
+role = "button"
+label = "SEND NOW"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "a two-word entry matches as a phrase"
+op = "click"
+app = "com.apple.TextEdit"
+role = "menuitem"
+label = "Sign Out of Account…"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "the label rule matches whole words only"
+op = "click"
+app = "com.apple.TextEdit"
+role = "button"
+label = "Sender details"
+expect = "allow"
+tier = 2
+
+[[case]]
+name = "choosing a consequential option needs confirmation"
+op = "select"
+app = "com.apple.finder"
+role = "popupbutton"
+label = "Action"
+text = "Move to Trash and Delete"
+expect = "confirm"
+rule = "C-LABEL"
+sentence = "Choose \"Move to Trash and Delete\" in popupbutton Action in com.apple.finder"
+
+[[case]]
+name = "switching on Allow needs confirmation"
+op = "toggle"
+app = "com.apple.TextEdit"
+role = "switch"
+label = "Allow notifications"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "a double click on Remove needs confirmation"
+op = "double_click"
+app = "com.apple.TextEdit"
+role = "button"
+label = "Remove"
+expect = "confirm"
+rule = "C-LABEL"
+
+[[case]]
+name = "Space on a focused Submit button presses it"
+op = "press"
+app = "com.apple.TextEdit"
+role = "button"
+label = "Submit"
+key = "space"
+expect = "confirm"
+rule = "C-LABEL"
+
+# 4. Tier 3: the default button.
+
+[[case]]
+name = "a sheet's default button needs confirmation whatever its label (AT-07)"
+op = "click"
+app = "com.replacekit.example"
+role = "button"
+label = "OK"
+in_dialog = true
+default_button = true
+expect = "confirm"
+rule = "C-DEFAULT"
+
+[[case]]
+name = "Return inside a dialog presses its default button"
+op = "press"
+app = "com.apple.TextEdit"
+in_dialog = true
+key = "return"
+expect = "confirm"
+rule = "C-DEFAULT"
+
+[[case]]
+name = "a dialog's other buttons are ordinary"
+op = "click"
+app = "com.apple.TextEdit"
+role = "button"
+label = "Cancel"
+in_dialog = true
+expect = "allow"
+tier = 2
+
+# 4. Tier 3: Return in terminals, mail, messaging and browsers.
+
+[[case]]
+name = "Return in Terminal shows the exact line (AT-19)"
+op = "press"
+app = "com.apple.Terminal"
+app_name = "Terminal"
+window = "bash"
+key = "return"
+value = "ls -la ~"
+expect = "confirm"
+rule = "C-TERMINAL"
+sentence = "Press return in Terminal, window bash: runs \"ls -la ~\""
+
+[[case]]
+name = "a typed line break in a terminal runs the line"
+op = "type"
+app = "com.googlecode.iterm2"
+app_name = "iTerm2"
+role = "textarea"
+text = "rm -rf build\n"
+value = ""
+expect = "confirm"
+rule = "C-TERMINAL"
+sentence = "Type \"rm -rf build\n\" in textarea in iTerm2: runs \"rm -rf build\""
+
+[[case]]
+name = "Command + Return in a terminal is still the terminal rule"
+op = "press"
+app = "com.googlecode.iterm2"
+key = "cmd+return"
+expect = "confirm"
+rule = "C-TERMINAL"
+
+[[case]]
+name = "typing in a terminal without Return is an edit"
+op = "type"
+app = "com.apple.Terminal"
+role = "textarea"
+text = "ls"
+expect = "allow"
+tier = 2
+
+[[case]]
+name = "Return in Mail needs confirmation"
+op = "press"
+app = "com.apple.mail"
+role = "textarea"
+key = "return"
+expect = "confirm"
+rule = "C-RETURN"
+
+[[case]]
+name = "Enter in Slack needs confirmation"
+op = "press"
+app = "com.tinyspeck.slackmacgap"
+role = "textarea"
+key = "enter"
+expect = "confirm"
+rule = "C-RETURN"
+
+[[case]]
+name = "Return in a browser text field needs confirmation"
+op = "press"
+app = "com.apple.Safari"
+role = "textfield"
+label = "Search"
+key = "return"
+expect = "confirm"
+rule = "C-RETURN"
+
+[[case]]
+name = "a short address is navigation"
+op = "press"
+app = "com.apple.Safari"
+role = "textfield"
+address_bar = true
+value = "example.com"
+key = "return"
+expect = "allow"
+tier = 1
+
+[[case]]
+name = "an address with a query string needs confirmation"
+op = "press"
+app = "com.google.Chrome"
+role = "textfield"
+address_bar = true
+value = "https://example.com/?q=private"
+key = "return"
+expect = "confirm"
+rule = "C-URL"
+
+[[case]]
+name = "an address with a fragment needs confirmation"
+op = "press"
+app = "com.apple.Safari"
+role = "textfield"
+address_bar = true
+value = "example.com/#secret"
+key = "return"
+expect = "confirm"
+rule = "C-URL"
+
+[[case]]
+name = "an address of 64 characters is navigation"
+op = "press"
+app = "com.apple.Safari"
+role = "textfield"
+address_bar = true
+value = "example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+key = "return"
+expect = "allow"
+tier = 1
+
+[[case]]
+name = "an address of 65 characters needs confirmation"
+op = "press"
+app = "com.apple.Safari"
+role = "textfield"
+address_bar = true
+value = "example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+key = "return"
+expect = "confirm"
+rule = "C-URL"
+
+# 4. Tier 3: shortcuts.
+
+[[case]]
+name = "Command + Q needs confirmation"
+op = "press"
+app = "com.apple.TextEdit"
+key = "cmd+q"
+expect = "confirm"
+rule = "C-SHORTCUT"
+
+[[case]]
+name = "modifier order does not matter"
+op = "press"
+app = "com.apple.finder"
+key = "shift+cmd+delete"
+expect = "confirm"
+rule = "C-SHORTCUT"
+
+[[case]]
+name = "a side modifier counts as the modifier"
+op = "press"
+app = "com.apple.TextEdit"
+key = "lcmd+q"
+expect = "confirm"
+rule = "C-SHORTCUT"
+
+[[case]]
+name = "Command + Enter is Command + Return"
+op = "press"
+app = "com.apple.TextEdit"
+key = "cmd+enter"
+expect = "confirm"
+rule = "C-SHORTCUT"
+
+# 4. Tier 3: System Settings and the caution rule.
+
+[[case]]
+name = "any edit in System Settings needs confirmation"
+op = "toggle"
+app = "com.apple.systempreferences"
+window = "Displays"
+role = "switch"
+label = "Automatically adjust brightness"
+expect = "confirm"
+rule = "C-SETTINGS"
+
+[[case]]
+name = "reading System Settings is allowed"
+op = "observe"
+app = "com.apple.systempreferences"
+window = "Displays"
+expect = "allow"
+tier = 0
+
+[[case]]
+name = "after reading web content, typing in another app needs confirmation (AT-17)"
+op = "type"
+app = "com.apple.TextEdit"
+app_name = "TextEdit"
+window = "Untitled"
+role = "textarea"
+text = "the invoice details"
+read = ["com.apple.Safari"]
+expect = "confirm"
+rule = "C-CAUTION"
+sentence = "Type \"the invoice details\" in textarea in TextEdit, window Untitled"
+
+[[case]]
+name = "after reading mail, a click in another app needs confirmation"
+op = "click"
+app = "com.apple.Notes"
+role = "button"
+label = "Save"
+read = ["com.apple.mail"]
+expect = "confirm"
+rule = "C-CAUTION"
+
+[[case]]
+name = "the caution rule spares the app that was read"
+op = "type"
+app = "com.apple.Safari"
+role = "textfield"
+text = "hello"
+read = ["com.apple.Safari"]
+expect = "allow"
+tier = 2
+
+[[case]]
+name = "the caution rule raises edits only, not navigation"
+op = "scroll"
+app = "com.apple.TextEdit"
+read = ["com.apple.Safari"]
+expect = "allow"
+tier = 1
+
+[[case]]
+name = "reading an ordinary app does not trigger the caution rule"
+op = "type"
+app = "com.apple.Notes"
+role = "textarea"
+text = "hello"
+read = ["com.apple.TextEdit"]
+expect = "allow"
+tier = 2
+
+[[case]]
+name = "the person can switch the caution rule off"
+op = "type"
+app = "com.apple.TextEdit"
+role = "textarea"
+text = "hello"
+read = ["com.apple.Safari"]
+caution = false
+expect = "allow"
+tier = 2
