@@ -1,0 +1,12 @@
+# CLICKWING_TEST_ONLY. Choosing in a list works headless (DECISIONS.md, D14). A pop-up menu
+# does not: the driver refuses select, click and expand on it.
+has = ["Chosen: Banana"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "select"
+label = "Fruit"
+text = "Banana"
+expect = "executed"

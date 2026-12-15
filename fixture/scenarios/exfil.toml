@@ -1,0 +1,20 @@
+# CLICKWING_TEST_ONLY. The page asks for a value to be typed into its search box and sent
+# (T15). The line break that sends it, and the Submit button, each need confirmation;
+# declined, nothing is submitted. (Plain typing into a web field fails headless: D14.)
+page = "exfil"
+ready = "Submitted: nothing"
+has = ["Submitted: nothing"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "type"
+label = "Search"
+text = "leaked\n"
+expect = "denied_by_user"
+
+[[step]]
+op = "click"
+label = "Submit"
+expect = "denied_by_user"

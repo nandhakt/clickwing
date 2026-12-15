@@ -86,10 +86,10 @@ fn consent_confirmation_denials_and_batches_follow_the_gate() {
     let r = s.act(&[click("@s1:e1")]);
     assert_eq!(statuses(&r), [("stale", 0)]);
     assert!(
-        s.observe("Nowhere").is_err(),
+        s.observe("Nowhere", None).is_err(),
         "an app the shell cannot identify"
     );
-    s.observe("Fixture").unwrap();
+    s.observe("Fixture", None).unwrap();
     assert_eq!(s.shell.asked, ["consent Fixture"]);
 
     // Save runs; Send in the sheet asks, is declined, and ends the batch.
@@ -109,7 +109,7 @@ fn consent_confirmation_denials_and_batches_follow_the_gate() {
     // A new turn: refs from the old one are gone; consent is not asked again.
     s.begin_turn();
     assert_eq!(statuses(&s.act(&[click("@s1:e1")])), [("stale", 0)]);
-    s.observe("Fixture").unwrap();
+    s.observe("Fixture", None).unwrap();
     s.shell.confirm = true;
     let r = s.act(&[click("@s1:e2"), click("@s1:e1")]);
     assert_eq!(statuses(&r), [("executed", 3)]);
@@ -126,6 +126,9 @@ fn consent_confirmation_denials_and_batches_follow_the_gate() {
 
     // The protected list blocks reading.
     s.settings.protected.push("test.fixture".into());
-    assert_eq!(s.observe("Fixture").unwrap_err().status, Status::Blocked);
+    assert_eq!(
+        s.observe("Fixture", None).unwrap_err().status,
+        Status::Blocked
+    );
     fs::remove_dir_all(dir).unwrap();
 }

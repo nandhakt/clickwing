@@ -135,8 +135,9 @@ impl<S: Shell> Session<S> {
         self.turn.aborted = true;
     }
 
-    /// Reads an app, if the gate allows it. The app then counts as read for the caution rule.
-    pub fn observe(&mut self, app: &str) -> Result<Snapshot, StepResult> {
+    /// Reads an app, or the region under `root` (a ref from its newest tree), if the gate
+    /// allows it. The app then counts as read for the caution rule.
+    pub fn observe(&mut self, app: &str, root: Option<&str>) -> Result<Snapshot, StepResult> {
         let target = self.app_target(app).ok_or_else(|| plain(Status::Invalid))?;
         let action = Action {
             op: Op::Observe,
@@ -144,7 +145,7 @@ impl<S: Shell> Session<S> {
             key: None,
         };
         self.decide(&action, &target)?;
-        let snap = self.driver.snapshot(app, None).map_err(|e| match e {
+        let snap = self.driver.snapshot(app, root).map_err(|e| match e {
             DriverError::Stale { .. } => plain(Status::Stale),
             DriverError::Failed { code, .. } => StepResult {
                 error: Some(code),

@@ -25,6 +25,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LOCK: &str = include_str!("../../../third_party/agent-desktop.lock");
 const SLOW_SNAPSHOT_MS: u128 = 1_000;
+/// Above this the model gets the skeleton and drills down with `root` (spec: Known limits).
+const MAX_TREE_TOKENS: usize = 6_000;
 
 /// What the gate needs to know about one element, as the snapshot reported it.
 #[derive(Debug, Clone, PartialEq)]
@@ -222,7 +224,10 @@ impl Driver {
             self.current(r)?;
         }
         let started = Instant::now();
-        let data = self.run(&snapshot_args(app, root), None)?;
+        let mut data = self.run(&snapshot_args(app, root, View::Full), None)?;
+        if tokens(&data["tree"]) > MAX_TREE_TOKENS {
+            data = self.run(&snapshot_args(app, root, View::Skeleton), None)?;
+        }
         let ms = started.elapsed().as_millis();
         let (snap, facts) = read_snapshot(app, data)?;
         if ms > SLOW_SNAPSHOT_MS {
@@ -274,7 +279,7 @@ impl Driver {
             .current(target)
             .map(|(a, f)| (a.to_string(), f.clone()))?;
         // ponytail: a drill on a container also renews the refs below it; targets are controls.
-        let now = match self.run(&snapshot_args(&app, Some(target)), None) {
+        let now = match self.run(&snapshot_args(&app, Some(target), View::Controls), None) {
             Ok(data) => read_snapshot(&app, data)?.1.remove(target),
             Err(DriverError::Stale { .. }) => None,
             Err(e) => return Err(e),
@@ -402,16 +407,34 @@ fn deadline(command: &str) -> Duration {
     }
 }
 
-fn snapshot_args(app: &str, root: Option<&str>) -> Vec<String> {
+/// The model's whole tree, static text included; its skeleton when that is too big; or the
+/// controls only, for the re-read before an action.
+#[derive(Clone, Copy)]
+enum View {
+    Full,
+    Skeleton,
+    Controls,
+}
+
+fn snapshot_args(app: &str, root: Option<&str>, view: View) -> Vec<String> {
     let mut a = vec![
         "snapshot".into(),
         format!("--app={app}"),
-        "-i".into(),
         "--compact".into(),
+        "--include-bounds".into(),
     ];
-    a.push("--include-bounds".into());
+    match view {
+        View::Full => {}
+        View::Skeleton => a.push("--skeleton".into()),
+        View::Controls => a.push("-i".into()),
+    }
     a.extend(root.map(|r| format!("--root={r}")));
     a
+}
+
+// ponytail: 4 bytes of compact JSON to a token; a tokenizer if the cap proves too loose.
+fn tokens(tree: &Value) -> usize {
+    tree.to_string().len() / 4
 }
 
 /// The envelope's `data`, or a typed error and whether one retry is safe.

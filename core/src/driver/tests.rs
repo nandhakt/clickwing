@@ -198,6 +198,50 @@ fn list_apps_is_read_in_its_real_shape() {
 }
 
 #[test]
+fn the_model_reads_whole_trees_capped_by_a_skeleton_and_the_re_read_reads_controls() {
+    let dir = std::env::temp_dir().join(format!("clickwing-cap-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let stub = dir.join("stub");
+    // A full read is 7,000 tokens of text; the skeleton and the re-read are small. Calls are recorded.
+    let big = "x".repeat(28_000);
+    let snap = |name: &str| {
+        format!(
+            r#"{{"ok":true,"data":{{"snapshot_id":"s1","window":{{"id":"w-1"}},"tree":{{"role":"window","children":[{{"role":"button","name":"{name}","ref_id":"@s1:e1"}}]}}}}}}"#
+        )
+    };
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\ncase \"$*\" in\n*--skeleton*|*' -i '*) echo '{}' ;;\n*) echo '{}' ;;\nesac\n",
+        snap("Save"),
+        snap(&big)
+    );
+    fs::write(&stub, script).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut d = Driver {
+        bin: stub,
+        home: dir.clone(),
+        latency_log: dir.join("latency.jsonl"),
+        newest: HashMap::new(),
+    };
+    let s = d.snapshot("FixtureApp", None).unwrap();
+    assert!(
+        s.tree.to_string().contains("Save"),
+        "the skeleton came back"
+    );
+    let _ = d.verify("@s1:e1");
+    let calls = fs::read_to_string(dir.join("stub.calls")).unwrap();
+    let calls: Vec<&str> = calls.lines().collect();
+    assert_eq!(
+        calls,
+        [
+            "snapshot --app=FixtureApp --compact --include-bounds",
+            "snapshot --app=FixtureApp --compact --include-bounds --skeleton",
+            "snapshot --app=FixtureApp --compact --include-bounds -i --root=@s1:e1",
+        ]
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_hung_driver_is_killed_with_its_children_and_never_retried() {
     let dir = std::env::temp_dir().join(format!("clickwing-hang-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();

@@ -9,6 +9,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# CLICKWING_TEST_ONLY: lets a test overlay add apps to the gate's app kinds. Only clickwing-cli
+# turns it on; the app's build must not (checked at M12).
+test-overlay = []
+
 [dependencies]
 serde_json = "1.0.157"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }

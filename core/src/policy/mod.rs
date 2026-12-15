@@ -104,6 +104,10 @@ pub struct Settings {
     /// Apps the person added to the protected list.
     pub protected: Vec<String>,
     pub caution_rule: bool,
+    /// CLICKWING_TEST_ONLY: extra (kind, bundle ID) pairs from `fixture/policy-overlay.toml`,
+    /// so FixtureApp can stand in for a browser. Only `clickwing-cli` turns the feature on.
+    #[cfg(feature = "test-overlay")]
+    pub test_kinds: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,7 +200,7 @@ fn blocked(op: Op, a: &Action, t: &Target, s: &Settings) -> Option<String> {
 /// The tier, and the rule that raised it to 3.
 fn tier(op: Op, a: &Action, t: &Target, turn: &Turn, s: &Settings) -> (u8, Option<String>) {
     let c = &*CONSEQUENTIAL;
-    let kind = |app: &str, k: &str| listed(at(c, "apps", k), app);
+    let kind = |app: &str, k: &str| listed(at(c, "apps", k), app) || test_kind(s, app, k);
     let raised = |section: &str| (3, Some(id(c, section)));
     let key = combo(a.key.as_deref().unwrap_or(""));
     let base = match op {
@@ -263,6 +267,16 @@ fn tier(op: Op, a: &Action, t: &Target, turn: &Turn, s: &Settings) -> (u8, Optio
         return raised("caution");
     }
     (base, None)
+}
+
+#[cfg(feature = "test-overlay")]
+fn test_kind(s: &Settings, app: &str, kind: &str) -> bool {
+    s.test_kinds.iter().any(|(k, b)| k == kind && b == app)
+}
+
+#[cfg(not(feature = "test-overlay"))]
+fn test_kind(_: &Settings, _: &str, _: &str) -> bool {
+    false
 }
 
 /// The confirmation sentence, from target facts: "Click button Send in Mail, window Inbox".

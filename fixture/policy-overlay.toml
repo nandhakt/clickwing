@@ -1,0 +1,7 @@
+# CLICKWING_TEST_ONLY. The test policy: added to the gate's rules by clickwing-cli only.
+# $FIXTURE is FixtureApp's bundle ID, from BUNDLE_ID in App.xcconfig.
+
+# FixtureApp's web view stands in for a browser, so reading it arms the caution rule (AT-17)
+# and Return in its text fields is the browser's Return rule (exfil page).
+[apps]
+browser = ["$FIXTURE"]

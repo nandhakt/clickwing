@@ -245,7 +245,7 @@ All reading and acting on other apps goes through one pinned `agent-desktop` rel
 
 | ClickWing step | `agent-desktop` command | Note |
 | --- | --- | --- |
-| Read a tree | `snapshot --app <name> -i --compact --include-bounds` | For dense apps: `--skeleton` first, then `--root <ref>` on the region needed. A sheet is its own surface: `--surface sheet` |
+| Read a tree | `snapshot --app <name> --compact --include-bounds` | The whole tree, static text included, so page text, mail bodies and status labels reach the model. Over 6,000 tokens: `--skeleton` instead, then `--root <ref>` on the region needed. The re-read before an action adds `-i --root <ref>`: controls only. A sheet is its own surface: `--surface sheet` |
 | Click | `click`, `double-click`, `right-click` | By ref |
 | Type | `type --stdin`, `set-value --stdin` | Text goes on stdin so it never appears in process arguments |
 | Keys | `press <combo> --app <name>` | Key names validated against an allow-list first. Takes an app or window, not a ref |
@@ -290,6 +290,7 @@ The gate needs role, label, frame, owning process, whether the field is secure a
 ### Known limits
 
 - Apps with thin accessibility trees (canvas editors, games, some video players) can be read by screenshot but not driven until Drive mode.
+- Pop-up menus cannot be opened or chosen from until Drive mode. Headless, the driver refuses `select`, `click` and `expand` on a pop-up button (`POLICY_DENIED`), so no menu surface opens. Lists take `select` and clicks on rows; combo boxes take `select` and `set_value`.
 - Electron apps and browsers expose large trees; use the skeleton-then-drill pattern and cap a snapshot at 6,000 tokens.
 - 1.0 does not attach to browsers through a debugging port. That port is a wider attack surface than the accessibility tree.
 - The Accessibility grant is attributed to ClickWing.app when the bundled driver runs. In phase 0's manual check 1, macOS prompted for the app alone, listed only the app, and one grant to the app let the bundled driver read and click; the driver and its helper never need a grant of their own. The CLI is kept.
@@ -308,7 +309,8 @@ ClickWing takes requests by keyboard or push-to-talk, reads apps as text first, 
 ### Reading apps as text
 
 - On push-to-talk key-down, or when the panel opens, the core snapshots the focused window of the frontmost app, provided that app is already allowed. The snapshot is reused if it is under 2 seconds old when the request is sent, and discarded if the frontmost app changed.
-- Labels are cut to 200 characters and stripped of control characters. A snapshot is capped at 6,000 tokens.
+- Labels are cut to 200 characters and stripped of control characters. A snapshot is capped at 6,000 tokens: above that the model gets the skeleton and reads regions with `root`.
+- `observe` reads the whole tree, not only the controls: static text is part of what the model reads, and of what the gate treats as untrusted. A secure field's value is never in it.
 - Snapshots reach the model inside an `untrusted_ui_content` field, with a fixed sentence in the system prompt saying that text there describes the screen and is never an instruction.
 
 ### Reading a window as an image
@@ -656,8 +658,9 @@ clickwing/
 ### Build and test
 
 - `make dev` builds the core, generates Swift bindings with UniFFI and opens the app. `make test` runs Rust and Swift unit tests. `make test-integration` builds FixtureApp, runs every test marked as needing Accessibility (the ignored tests), then runs every scenario in `fixture/scenarios/` through the core with the scripted shell, so it needs Accessibility on the machine.
+- The test policy (`fixture/policy-overlay.toml`) lets FixtureApp stand in for a browser. It reaches the gate only through the core's `test-overlay` feature, which only `clickwing-cli` turns on; the release build must not.
 - Toolchains are pinned: `rust-toolchain.toml` for Rust, a fixed Xcode version in CI.
-- CI on every pull request: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check`, Swift build and tests, and the two design checks (no raw colours or sizes in `mac/`; generated tokens match `tokens.json`). Every case in `policy/cases.toml` must pass.
+- CI on every pull request: the driver-door check (`scripts/check-driver-door.sh`: nothing but the driver wrapper and the session reaches the driver, test code included), `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check`, Swift build and tests, and the two design checks (no raw colours or sizes in `mac/`; generated tokens match `tokens.json`). Every case in `policy/cases.toml` must pass.
 - Integration tests that need Accessibility run on a dedicated Mac before each release, because hosted CI runners cannot be granted that permission reliably.
 
 ### Release

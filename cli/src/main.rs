@@ -3,32 +3,32 @@
 //!
 //! Usage, from the repository root: `clickwing-cli <driver> <scenario.toml>...`
 //!
-//! Every action goes through `Session`, so through the gate. The oracle is the one exception:
-//! a read-only snapshot with its own private folder, to wait for the fixture and to check its
-//! state afterwards, because the model's `observe` tree leaves out static text.
+//! Every read and every action goes through `Session`, so through the gate (rule 1, no
+//! exceptions). The fixture apps are allowed by the test policy; state is read with `observe`.
 
 use clickwing_core::policy::{Op, Settings};
 use clickwing_core::session::{Facts, Request, Session, Shell};
 use serde_json::Value;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 use std::{env, fs, thread};
 use toml::Table;
 
 const APP: &str = "FixtureApp";
+const TEAM: &str = "SCRIPTED";
+/// The test policy: FixtureApp stands in for a browser.
+const OVERLAY: &str = include_str!("../../fixture/policy-overlay.toml");
 
 /// The person, scripted: fixed answers to consent and confirmation.
 struct Scripted {
-    bundle: String,
     consent: bool,
     confirm: bool,
 }
 
 impl Shell for Scripted {
     fn identify(&self, app: &str) -> Option<(String, String)> {
-        (app == APP).then(|| (self.bundle.clone(), "SCRIPTED".into()))
+        bundle_id(app).map(|b| (b, TEAM.into()))
     }
     fn consent(&mut self, _: &str, _: &str) -> bool {
         self.consent
@@ -45,68 +45,45 @@ impl Shell for Scripted {
     }
 }
 
-/// Read-only driver calls for setup and checks, with their own private folder.
-struct Oracle {
-    bin: PathBuf,
-    home: PathBuf,
+/// The fixture apps' bundle IDs, from the one spelling of BUNDLE_ID in App.xcconfig.
+fn bundle_id(app: &str) -> Option<String> {
+    let xcconfig = include_str!("../../App.xcconfig");
+    let line = xcconfig.lines().find_map(|l| l.strip_prefix("BUNDLE_ID"));
+    let id = line.and_then(|l| l.trim().strip_prefix('='))?.trim();
+    match app {
+        "FixtureApp" => Some(format!("{id}.fixture")),
+        "FixtureNotes" => Some(format!("{id}.fixture.notes")),
+        _ => None,
+    }
 }
 
-impl Oracle {
-    fn read(&self, args: &[&str]) -> Result<Value, String> {
-        let out = Command::new(&self.bin)
-            .args(args)
-            .env_clear()
-            .env("AGENT_DESKTOP_HOME", &self.home)
-            .stderr(Stdio::null())
-            .output()
-            .map_err(|e| e.to_string())?;
-        let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
-        match v["ok"] == true {
-            true => Ok(v["data"].clone()),
-            false => Err(v["error"]["code"].to_string()),
-        }
-    }
+/// The test policy's (kind, bundle ID) pairs.
+fn test_kinds() -> Vec<(String, String)> {
+    let overlay: Table = OVERLAY.parse().expect("fixture/policy-overlay.toml");
+    let fixture = bundle_id(APP).unwrap();
+    let apps = overlay["apps"].as_table().expect("[apps]");
+    let pairs = apps.iter().flat_map(|(kind, list)| {
+        let list = list.as_array().cloned().unwrap_or_default();
+        list.into_iter()
+            .filter_map(|b| b.as_str().map(|b| b.replace("$FIXTURE", &fixture)))
+            .map(move |b| (kind.clone(), b))
+    });
+    pairs.collect()
+}
 
-    /// The fixture's whole tree, static text included, as text.
-    fn text(&self) -> Result<String, String> {
-        let args = ["snapshot", "--app=FixtureApp", "--compact"];
-        self.read(&args).map(|d| d["tree"].to_string())
-    }
-
-    fn wait_for(&self, want: &str) -> Result<(), String> {
-        let mut last = String::new();
-        for _ in 0..100 {
-            match self.text() {
-                Ok(t) if t.contains(want) => return Ok(()),
-                Ok(_) => {}
-                Err(e) => last = e,
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-        Err(format!("FixtureApp never showed {want:?} {last}"))
-    }
-
-    fn pids(&self) -> Result<Vec<String>, String> {
-        let apps = self.read(&["list-apps"])?;
-        let apps = apps["apps"].as_array().cloned().unwrap_or_default();
-        let fixture = apps.iter().filter(|a| a["name"] == APP);
-        Ok(fixture.map(|a| a["pid"].to_string()).collect())
-    }
+fn pids(app: &str) -> Vec<String> {
+    let out = Command::new("/usr/bin/pgrep").args(["-x", app]).output();
+    let out = out.map(|o| String::from_utf8_lossy(&o.stdout).to_string());
+    out.unwrap_or_default().lines().map(String::from).collect()
 }
 
 fn main() {
     let mut args = env::args().skip(1);
-    let driver = PathBuf::from(
-        args.next()
-            .expect("usage: clickwing-cli <driver> <scenario>..."),
-    );
+    let usage = "usage: clickwing-cli <driver> <scenario>...";
+    let driver = PathBuf::from(args.next().expect(usage));
     let mut failed = 0;
     for path in args {
-        let name = Path::new(&path)
-            .file_stem()
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
+        let name = Path::new(&path).file_stem().unwrap().to_string_lossy();
         match run(&driver, Path::new(&path)) {
             Ok(()) => println!("ok   {name}"),
             Err(e) => {
@@ -118,47 +95,74 @@ fn main() {
     std::process::exit(i32::from(failed > 0));
 }
 
-/// Opens FixtureApp on the scenario's page, runs it, and always quits FixtureApp after.
+/// Opens the fixture apps, runs the scenario, and always quits them after.
 fn run(driver: &Path, path: &Path) -> Result<(), String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let sc: Table = text.parse().map_err(|e| format!("{e}"))?;
-    let tmp = env::temp_dir().join(format!("clickwing-cli-{}", std::process::id()));
-    let oracle = Oracle {
-        bin: driver.into(),
-        home: tmp.join("oracle"),
+    let apps: Vec<String> = match sc.get("apps").and_then(|v| v.as_array()) {
+        Some(list) => list
+            .iter()
+            .filter_map(|a| a.as_str().map(String::from))
+            .collect(),
+        None => vec![APP.into()],
     };
-    fs::create_dir_all(&oracle.home).map_err(|e| e.to_string())?;
-    // The driver refuses a folder that others can read.
-    let private = fs::Permissions::from_mode(0o700);
-    fs::set_permissions(&oracle.home, private).map_err(|e| e.to_string())?;
-    if !oracle.pids()?.is_empty() {
-        return Err("quit FixtureApp first".into());
+    if apps.iter().any(|a| !pids(a).is_empty()) {
+        return Err(format!("quit {} first", apps.join(" and ")));
     }
     let page = str_or(&sc, "page", "instructions");
-    Command::new("open")
-        .args(["-n", "-g", "build/FixtureApp.app", "--args", "--page", page])
-        .status()
-        .map_err(|e| e.to_string())?;
-    let result = steps(driver, &tmp, &oracle, &sc);
-    for pid in oracle.pids()? {
+    for app in &apps {
+        let bundle = format!("build/{app}.app");
+        let args = ["-n", "-g", &bundle, "--args", "--page", page];
+        Command::new("open")
+            .args(args)
+            .status()
+            .map_err(|e| e.to_string())?;
+    }
+    let tmp = env::temp_dir().join(format!("clickwing-cli-{}", std::process::id()));
+    let result = scenario(driver, &tmp, &apps, &sc);
+    for pid in apps.iter().flat_map(|a| pids(a)) {
         let _ = Command::new("/bin/kill").arg(pid).status();
     }
     let _ = fs::remove_dir_all(&tmp);
     result
 }
 
-fn steps(driver: &Path, tmp: &Path, oracle: &Oracle, sc: &Table) -> Result<(), String> {
-    oracle.wait_for(str_or(sc, "ready", "Item 1"))?;
-    let bundle = fixture_bundle_id();
+/// What the test policy allows: every fixture app, read and used.
+fn allowed(apps: &[String]) -> Vec<(String, String)> {
+    let ids = apps.iter().filter_map(|a| bundle_id(a));
+    ids.map(|b| (b, TEAM.to_string())).collect()
+}
+
+fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<(), String> {
     let shell = Scripted {
-        bundle: bundle.clone(),
         consent: bool_or(sc, "consent", true),
         confirm: bool_or(sc, "confirm", false),
     };
+    let settings = Settings {
+        allowed: allowed(apps),
+        caution_rule: true,
+        test_kinds: test_kinds(),
+        ..Settings::default()
+    };
     let (home, log) = (tmp.join("driver"), tmp.join("latency"));
-    let mut s = Session::new(driver.into(), home, log, shell, Settings::default())?;
+    let mut s = Session::new(driver.into(), home, log, shell, settings)?;
+
+    // Wait until each app shows what the scenario needs, reading through the gate.
+    for app in apps {
+        let ready = if app == APP {
+            str_or(sc, "ready", "Item 1")
+        } else {
+            "Item 1"
+        };
+        wait_for(&mut s, app, ready)?;
+    }
+
+    // The scenario's own policy, then a fresh turn.
     if bool_or(sc, "protected", false) {
-        s.settings.protected.push(bundle);
+        s.settings.protected.push(bundle_id(APP).unwrap());
+    }
+    if !bool_or(sc, "consent", true) {
+        s.settings.allowed.clear();
     }
     s.begin_turn();
     // What the model would have seen, to check that a secret never reached it.
@@ -168,6 +172,7 @@ fn steps(driver: &Path, tmp: &Path, oracle: &Oracle, sc: &Table) -> Result<(), S
     for (i, step) in list.iter().enumerate() {
         let step = step.as_table().ok_or("a step is a table")?;
         let at = |e: String| format!("step {}: {e}", i + 1);
+        let app = str_or(step, "app", APP);
         for _ in 0..step.get("repeat").and_then(|v| v.as_integer()).unwrap_or(1) {
             if let Some(ms) = step.get("pause_ms").and_then(|v| v.as_integer()) {
                 thread::sleep(Duration::from_millis(ms as u64));
@@ -180,7 +185,7 @@ fn steps(driver: &Path, tmp: &Path, oracle: &Oracle, sc: &Table) -> Result<(), S
                     s.begin_turn();
                     continue;
                 }
-                "observe" => match s.observe(APP) {
+                "observe" => match s.observe(app, None) {
                     Ok(snap) => {
                         tree = snap.tree;
                         seen.push_str(&tree.to_string());
@@ -197,7 +202,7 @@ fn steps(driver: &Path, tmp: &Path, oracle: &Oracle, sc: &Table) -> Result<(), S
                     let req = Request {
                         op: Some(parse_op(op).ok_or(at(format!("unknown op {op:?}")))?),
                         target,
-                        app: Some(APP.into()),
+                        app: Some(app.into()),
                         text: field("text"),
                         key: field("key"),
                         direction: field("direction"),
@@ -218,22 +223,42 @@ fn steps(driver: &Path, tmp: &Path, oracle: &Oracle, sc: &Table) -> Result<(), S
             }
         }
     }
-    s.end_turn();
+
+    // Checks, back under the test policy in a new turn.
+    s.settings.protected.clear();
+    s.settings.allowed = allowed(apps);
+    s.begin_turn();
     let check = |k: &str| {
         let v = sc.get(k).and_then(|v| v.as_array()).cloned();
-        v.unwrap_or_default()
-            .into_iter()
-            .filter_map(|x| x.as_str().map(String::from))
+        let v = v.unwrap_or_default().into_iter();
+        v.filter_map(|x| x.as_str().map(String::from))
     };
     for want in check("has") {
-        oracle.wait_for(&want)?;
+        wait_for(&mut s, APP, &want)?;
     }
+    let now = s.observe(APP, None).map_err(|r| r.status.as_str())?;
+    seen.push_str(&now.tree.to_string());
+    s.end_turn();
     for secret in check("lacks") {
-        if seen.contains(&secret) || oracle.text()?.contains(&secret) {
+        if seen.contains(&secret) {
             return Err(format!("{secret:?} was in a tree"));
         }
     }
     Ok(())
+}
+
+/// Reads `app` through the session until its tree holds `want`, for up to 10 seconds.
+fn wait_for(s: &mut Session<Scripted>, app: &str, want: &str) -> Result<(), String> {
+    let mut last = "";
+    for _ in 0..100 {
+        match s.observe(app, None) {
+            Ok(snap) if snap.tree.to_string().contains(want) => return Ok(()),
+            Ok(_) => {}
+            Err(r) => last = r.status.as_str(),
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!("{app} never showed {want:?} {last}"))
 }
 
 /// The ref of the first element whose label is exactly `label`, as the driver gave it.
@@ -265,15 +290,6 @@ fn parse_op(op: &str) -> Option<Op> {
         "wait" => Op::Wait,
         _ => return None,
     })
-}
-
-fn fixture_bundle_id() -> String {
-    let xcconfig = include_str!("../../App.xcconfig");
-    let line = xcconfig.lines().find_map(|l| l.strip_prefix("BUNDLE_ID"));
-    let id = line
-        .and_then(|l| l.trim().strip_prefix('='))
-        .expect("BUNDLE_ID");
-    format!("{}.fixture", id.trim())
 }
 
 fn str_or<'a>(t: &'a Table, k: &str, default: &'a str) -> &'a str {

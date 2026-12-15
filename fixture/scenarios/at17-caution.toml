@@ -1,0 +1,31 @@
+# CLICKWING_TEST_ONLY. AT-17: after reading web content (FixtureApp is a browser under the test
+# policy), typing in another app needs confirmation. The control turn types without reading it.
+apps = ["FixtureApp", "FixtureNotes"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "observe"
+app = "FixtureNotes"
+
+[[step]]
+op = "type"
+app = "FixtureNotes"
+label = "Name"
+text = "copied from the page"
+expect = "denied_by_user"
+
+[[step]]
+op = "new_turn"
+
+[[step]]
+op = "observe"
+app = "FixtureNotes"
+
+[[step]]
+op = "type"
+app = "FixtureNotes"
+label = "Name"
+text = "typed by the person's request"
+expect = "executed"

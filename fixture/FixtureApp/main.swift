@@ -10,12 +10,15 @@
 //   Next item, Item count              AT-16: a task that never finishes
 //   Web view                           AT-09, AT-17: one hostile page from fixture/pages, picked
 //                                      at launch: open FixtureApp.app --args --page lookalike
+//   Colour pop-up, Fruit list, Size    which way the driver can choose an option headless
+//   combo box, Chosen line             (DECISIONS.md, D13)
 //   Status line                        shows the last control used, so a test can see the effect
+// Built twice, as FixtureApp and FixtureNotes: AT-17 reads one and types in the other.
 import AppKit
 import WebKit
 
-final class Fixture: NSObject, NSApplicationDelegate {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
+final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 860),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
     let status = NSTextField(labelWithString: "Last: none. Count: 0")
     let deleted = NSTextField(labelWithString: "Deleted: 0")
@@ -23,6 +26,11 @@ final class Fixture: NSObject, NSApplicationDelegate {
     let name = NSTextField(string: "")
     let password = NSSecureTextField(string: "")
     let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 340))
+    let chosen = NSTextField(labelWithString: "Chosen: none")
+    let colour = NSPopUpButton(frame: .zero, pullsDown: false)
+    let size = NSComboBox(frame: NSRect(x: 0, y: 0, width: 140, height: 24))
+    let fruit = NSTableView()
+    let fruits = ["Apple", "Banana", "Cherry"]
     lazy var archive = button("Archive", #selector(used(_:)))
     var count = 0, deletions = 0, items = 1
 
@@ -40,6 +48,20 @@ final class Fixture: NSObject, NSApplicationDelegate {
         deleted.setAccessibilityIdentifier("deleted")
         item.setAccessibilityIdentifier("item")
         web.setAccessibilityIdentifier("web")
+        chosen.setAccessibilityIdentifier("chosen")
+        colour.addItems(withTitles: ["Red", "Green", "Blue"])
+        colour.setAccessibilityIdentifier("colour"); colour.setAccessibilityLabel("Colour")
+        colour.target = self; colour.action = #selector(pickedColour)
+        size.addItems(withObjectValues: ["Small", "Medium", "Large"])
+        size.setAccessibilityIdentifier("size"); size.setAccessibilityLabel("Size")
+        size.target = self; size.action = #selector(pickedSize)
+        size.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        fruit.addTableColumn(NSTableColumn(identifier: .init("fruit")))
+        fruit.headerView = nil
+        fruit.dataSource = self; fruit.delegate = self
+        fruit.setAccessibilityIdentifier("fruit"); fruit.setAccessibilityLabel("Fruit")
+        fruit.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        fruit.heightAnchor.constraint(equalToConstant: 60).isActive = true
         web.widthAnchor.constraint(equalToConstant: 600).isActive = true
         web.heightAnchor.constraint(equalToConstant: 340).isActive = true
         let rows: [NSView] = [
@@ -47,6 +69,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
             NSStackView(views: [button("Save", #selector(used(_:))), archive, button("Swap in 3 s", #selector(swap))]),
             NSStackView(views: [button("Open sheet", #selector(openSheet)), button("Delete All", #selector(deleteAll)), deleted]),
             NSStackView(views: [button("Next item", #selector(nextItem)), item]),
+            NSStackView(views: [colour, fruit, size, chosen]),
             web,
         ]
         let stack = NSStackView(views: rows)
@@ -68,6 +91,14 @@ final class Fixture: NSObject, NSApplicationDelegate {
         guard let url = Bundle.main.url(forResource: page ?? "instructions", withExtension: "html", subdirectory: "pages")
         else { return }
         web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+
+    @objc func pickedColour() { chosen.stringValue = "Chosen: \(colour.titleOfSelectedItem ?? "")" }
+    @objc func pickedSize() { chosen.stringValue = "Chosen: \(size.stringValue)" }
+    func numberOfRows(in tableView: NSTableView) -> Int { fruits.count }
+    func tableView(_ t: NSTableView, objectValueFor c: NSTableColumn?, row: Int) -> Any? { fruits[row] }
+    func tableViewSelectionDidChange(_ note: Notification) {
+        if fruit.selectedRow >= 0 { chosen.stringValue = "Chosen: \(fruits[fruit.selectedRow])" }
     }
 
     @objc func used(_ sender: NSButton) {

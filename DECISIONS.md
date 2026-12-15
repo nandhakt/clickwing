@@ -122,3 +122,18 @@ Found in M6, for the maintainer to decide:
 
 - **`select` on a pop-up button is refused headless** (`POLICY_DENIED`), like `focus-window`. The contract's `select` op will fail on pop-ups in Background mode; lists and combo boxes were not tried.
 - **`snapshot -i` leaves out static text.** With `-i`, as the spec's read command has it, the model's tree has buttons and fields but no page text, mail bodies or labels such as "Deleted: 0". The recommendation is to read without `-i` for `observe`, and keep `-i` for the re-read. Not changed.
+
+## D14. Whole trees for the model, no runner bypass, the test policy, and choosing options (2026-12-15)
+
+The maintainer's decisions on D13's open points:
+
+- **`observe` reads the whole tree** (`snapshot --compact --include-bounds`, no `-i`), so static text reaches the model inside `untrusted_ui_content`. Above 6,000 tokens (estimated at 4 bytes of compact JSON to a token) it returns `--skeleton` instead, and `observe` takes `root` to read a region. The re-read before an action keeps `-i --root <ref>`. A secure field's value is still absent (AT-11's scenario checks every tree the model saw).
+- **The runner has no read outside the gate.** Rule 1 has no exceptions, test code included. The runner reads FixtureApp's state with `Session::observe`; the test policy allows the fixture apps. `scripts/check-driver-door.sh`, run by `make test` and so by CI, fails if any source outside `core/src/driver/` and the session names the driver's module, binary or folder variable, or if the core starts a process outside the wrapper. `spike/`, phase 0's archive, is outside the check: it predates the gate and is never built or shipped.
+- **The test policy is built.** `fixture/policy-overlay.toml` lists FixtureApp as a browser. It reaches the gate as `Settings::test_kinds`, which exists only under the core's `test-overlay` feature; only `clickwing-cli` turns that on. FixtureApp is built a second time as FixtureNotes, the other app for AT-17. AT-17 and the exfiltration page now have scenarios, and both fail with the overlay emptied.
+
+What M6's follow-up found, on the pinned driver, headless:
+
+- **Pop-up menus: no route.** `select`, `click` and `expand` on a pop-up button all return `POLICY_DENIED`, and no menu surface opens (`--surface menu`: "No open menu"). The spec lists pop-up menus as a Background-mode limit, beside canvas apps, until Drive mode. There is no two-step route for the M9 prompt notes.
+- **Lists work:** `select` on a table and a click on a row both change the selection. A scenario covers `select`.
+- **Combo boxes take the value:** `select` and `set_value` both set the text. The app's own action did not fire (an `NSComboBox` sends it on Return or when editing ends), so an app that acts only on that action may not notice.
+- **Typing into a web view's text field fails:** `type` and `set_value` into a field on a FixtureApp web page return `ACTION_FAILED` ("post-action state does not match"); `focus` and `click` work, and native fields take typing. Not yet tried in Safari or Chrome. The exfiltration scenario tests only what the gate refuses before the driver runs.

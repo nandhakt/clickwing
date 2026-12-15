@@ -114,6 +114,7 @@ fn run(c: &Table) -> Result<(), String> {
         allowed,
         protected: list("protected"),
         caution_rule: flag("caution", true),
+        ..Settings::default()
     };
     let got = classify(&action, &target, &turn, &settings);
 
