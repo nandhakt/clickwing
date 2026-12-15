@@ -74,7 +74,7 @@ policy/                 the gate's rules (consequential, shortcuts, protected) a
 fixture/                FixtureApp/ (the test window, built as FixtureApp and FixtureNotes), TargetProbe/ (the test stand-in
                         for the app's probe), pages/ (hostile web pages),
                         scenarios/ (one TOML file per check), tasks/ (requests for a real engine: AT-03, AT-13),
-                        policy-overlay.toml (the test policy)
+                        policy-overlay.toml (the test policy), ollama-recorder.py (measures a local model's run)
 specs/                  the build spec and its one-page summary
 third_party/            agent-desktop.lock (the pinned driver), its usage guide, NOTICE
 .github/                workflows/ci.yml, CODEOWNERS

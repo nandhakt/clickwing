@@ -18,6 +18,7 @@ lint:
 
 unit:
 	cargo test --workspace --locked
+	fixture/ollama-recorder.py --self-test
 
 deny:  ## advisories, licences, crate sources
 	cargo deny check
