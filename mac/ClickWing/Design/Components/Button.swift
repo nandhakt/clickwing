@@ -17,7 +17,7 @@ struct RKButtonStyle: ButtonStyle {
             .padding(.horizontal, kind == .ghost ? RK.space.s8 : RK.space.s14)
             .frame(height: large ? RK.size.controlHeightLg : RK.size.controlHeight)
             .background(hovering || configuration.isPressed ? pressed : fill, in: shape)
-            .overlay(shape.strokeBorder(kind == .secondary ? RK.color.lineStrong : fill, lineWidth: Metrics.hairline))
+            .overlay(shape.strokeBorder(kind == .secondary ? RK.color.lineStrong : fill, lineWidth: RK.component.borderWidth))
             .contentShape(shape)
             .contentShape(.focusEffect, shape)
             .onHover { hovering = $0 && enabled }

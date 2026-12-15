@@ -19,10 +19,10 @@ private struct Tooltip: ViewModifier {
             }
             .overlay(alignment: .bottomTrailing) {
                 if shown {
-                    Text(text).type(Metrics.tooltip).foregroundStyle(RK.color.bg).fixedSize()
+                    Text(text).type(RK.component.tooltipText).foregroundStyle(RK.color.bg).fixedSize()
                         .padding(.vertical, RK.space.s4)
                         .padding(.horizontal, RK.space.s8)
-                        .background(RK.color.ink, in: RoundedRectangle(cornerRadius: Metrics.tooltipRadius))
+                        .background(RK.color.ink, in: RoundedRectangle(cornerRadius: RK.component.tooltipRadius))
                         .alignmentGuide(.bottom) { $0[.top] - RK.space.s4 }
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)

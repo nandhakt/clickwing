@@ -28,7 +28,7 @@ extension View {
     /// A filled, rounded shape with a thin border: fields, cards, chips and callouts.
     func surface(_ fill: Color, border: Color, radius: CGFloat) -> some View {
         background(fill, in: RoundedRectangle(cornerRadius: radius))
-            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(border, lineWidth: Metrics.hairline))
+            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(border, lineWidth: RK.component.borderWidth))
     }
 }
 
@@ -47,7 +47,7 @@ struct DuotoneIcon: View {
     let name: String
     let line: Color
     let fill: Color
-    var size = Metrics.icon
+    var size = RK.component.iconSize
 
     var body: some View {
         ZStack {

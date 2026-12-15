@@ -31,8 +31,8 @@ struct VerticalTabs<ID: Hashable>: View {
         .padding(RK.space.s6)
         .frame(width: Metrics.tabsWidth)
         .surface(
-            RK.color.bgSubtle, border: focused ? RK.color.primary : RK.color.lineStrong,
-            radius: Metrics.tabsRadius)
+            RK.color.bgSubtle, border: focused ? RK.color.link : RK.color.lineStrong,
+            radius: RK.component.tabsRadius)
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
@@ -51,22 +51,22 @@ struct VerticalTabs<ID: Hashable>: View {
         let shape = RoundedRectangle(cornerRadius: RK.radius.tile)
         return HStack(spacing: RK.space.s12) {
             DuotoneIcon(
-                name: item.icon, line: on ? RK.color.primary : item.line, fill: on ? RK.color.highlight : item.fill)
+                name: item.icon, line: on ? RK.color.link : item.line, fill: on ? RK.color.highlight : item.fill)
             VStack(alignment: .leading, spacing: 0) {
                 Text(item.label).type(RK.type.ui, weight: on ? .semibold : nil).foregroundStyle(RK.color.ink)
                 if let summary = item.summary {
-                    Text(summary).type(item.code ? RK.type.code : Metrics.smallText).foregroundStyle(RK.color.inkMuted).lineLimit(1)
+                    Text(summary).type(item.code ? RK.type.code : RK.component.helpText).foregroundStyle(RK.color.inkMuted).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, RK.space.s12)
-        .frame(minHeight: Metrics.tabHeight)
+        .frame(minHeight: RK.component.tabHeight)
         .background {
             if on {
-                shape.fill(RK.color.blockSecondarySide).offset(x: -Metrics.tabEdge, y: Metrics.tabEdge)
+                shape.fill(RK.color.blockSecondarySide).offset(x: -RK.component.tabEdge, y: RK.component.tabEdge)
                 shape.fill(RK.color.blockSecondaryTop)
-                shape.strokeBorder(RK.color.lineStrong, lineWidth: Metrics.hairline)
+                shape.strokeBorder(RK.color.lineStrong, lineWidth: RK.component.borderWidth)
             }
         }
         .contentShape(Rectangle())

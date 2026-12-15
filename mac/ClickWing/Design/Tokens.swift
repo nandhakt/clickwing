@@ -103,6 +103,42 @@ enum RK {
         static let controlHeightLg: CGFloat = 36
         static let fieldHeight: CGFloat = 40
     }
+    enum component {
+        static let borderWidth: CGFloat = 1
+        static let blockButtonHeightSm: CGFloat = 36
+        static let blockButtonDepthSm: CGFloat = 3
+        static let blockButtonRadiusSm: CGFloat = 10
+        static let blockButtonHeight: CGFloat = 44
+        static let blockButtonDepth: CGFloat = 4
+        static let blockButtonRadius: CGFloat = 12
+        static let blockButtonHeightLg: CGFloat = 56
+        static let blockButtonDepthLg: CGFloat = 5
+        static let blockButtonRadiusLg: CGFloat = 14
+        static let blockButtonBorder: CGFloat = 2
+        static let fieldText = TypeStyle(family: "SN Pro", size: 14.5, lineHeight: 20, weight: .medium)
+        static let fieldLabel = TypeStyle(family: "SN Pro", size: 13.5, lineHeight: 18, weight: .semibold)
+        static let helpText = TypeStyle(family: "SN Pro", size: 12.5, lineHeight: 18, weight: .medium)
+        static let focusRing: CGFloat = 3
+        static let focusRingOpacity = 0.2
+        static let choiceSize: CGFloat = 18
+        static let checkboxRadius: CGFloat = 5
+        static let choiceBorder: CGFloat = 1.5
+        static let choiceEdge: CGFloat = 2
+        static let choiceGap: CGFloat = 10
+        static let choiceFocus: CGFloat = 2
+        static let tabsRadius: CGFloat = 12
+        static let tabHeight: CGFloat = 52
+        static let tabEdge: CGFloat = 2
+        static let chipBorderMix = 0.32
+        static let tooltipText = TypeStyle(family: "SN Pro", size: 12.5, lineHeight: 18, weight: .semibold)
+        static let tooltipRadius: CGFloat = 7
+        static let progressHeight: CGFloat = 8
+        static let iconSize: CGFloat = 18
+        static let iconSizeLg: CGFloat = 20
+        static let menuBarIcon: CGFloat = 18
+        static let outlineTrusted: CGFloat = 3
+        static let outlineModel: CGFloat = 2
+    }
     enum shadow {
         static let card = ShadowStyle(color: Color("Tokens/shadow-card"), radius: 1, x: 0, y: 1)
     }

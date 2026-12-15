@@ -103,7 +103,7 @@ struct RequestView: View {
 
     private var turn: some View {
         VStack(alignment: .leading, spacing: RK.space.s12) {
-            Rectangle().fill(RK.color.line).frame(height: Metrics.hairline)
+            Rectangle().fill(RK.color.line).frame(height: RK.component.borderWidth)
             Text(verbatim: model.request).type(RK.type.ui, weight: .semibold).foregroundStyle(RK.color.ink)
                 .lineLimit(2)
             if !model.lines.isEmpty { steps }

@@ -46,7 +46,7 @@ ClickWing 1.0 runs on macOS 26 or later, on Apple silicon only. Intel Macs are n
 
   Never force-push and never try to get round the ruleset. When a Dependabot security pull request opens, tell the maintainer; do not merge it.
 - **This tree is written to be public.** No home-folder paths, account names, hostnames, email addresses, private links, names of the maintainer's other apps, or details of the maintainer's accounts and plans in any file or commit message. Write "the maintainer"; the name appears only in `LICENSE`, `design/replacekit/LICENSE.md`, `CODEOWNERS`, `README.md` and the spec byline.
-- **The logos and the ClickWing name are not MIT.** `design/replacekit/LICENSE.md` says how they may be used. `design/replacekit/` holds only `DESIGN.md`, `tokens.json`, `LICENSE.md` and `logos/`; it is the maintainer's kit, so report a problem in it and do not edit it.
+- **The logos and the ClickWing name are not MIT.** `design/replacekit/LICENSE.md` says how they may be used. `design/replacekit/` holds only `DESIGN.md`, `tokens.json`, `LICENSE.md` and `logos/`; it is the maintainer's kit, so report a problem in it and do not edit it without their approval.
 - **Nothing public is built** until the maintainer confirms the bundle ID's domain, before M22. The repository itself is public; its GitHub settings are in `DECISIONS.md`, D10. Do not change them.
 - **Report what ran.** Paste the result of `make test`; say which checks could not run.
 
@@ -68,9 +68,9 @@ core/                   Rust crate clickwing-core: src/app.rs is what the Mac ap
 bridge/                 Rust binary clickwing-mcp: relays Claude Code's MCP messages to the socket, no logic (M7)
 ffi/                    Rust crate clickwing-ffi: the UniFFI layer between core/ and mac/, no logic (M12)
 mac/                    the Xcode project, ClickWing.app (M12): App/ (menu bar, the shell the core calls), Panels/, Design/
-                        (Tokens.swift is generated; Metrics.swift holds what DESIGN.md says only in words), ClickWingTests/
+                        (Tokens.swift is generated; Metrics.swift holds ClickWing's own layout), ClickWingTests/
 cli/                    test only: clickwing-cli, the scripted shell that runs fixture/scenarios/ (M6) and fixture/tasks/ (M9)
-scripts/                check-driver-door.sh: rule 1; check-design.sh: rule 6; gen-tokens writes Tokens.swift and the colours
+scripts/                check-driver-door.sh: rule 1; check-design.sh: rule 6, with check-contrast; gen-tokens writes Tokens.swift and the colours
                         from tokens.json; build-core.sh and embed-helpers.sh are run by Xcode
 design/replacekit/      DESIGN.md (binding), tokens.json, LICENSE.md, logos/
 docs/                   PHASE0.md: what phase 0 found, the two manual checks included

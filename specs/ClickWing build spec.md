@@ -15,7 +15,7 @@ Phase 0 is done except for two checks that need hands. Its findings are in `docs
 | 1.0 | Background and Dry-run modes. Push-to-talk voice and typed input. Engines: Claude Code on a Claude plan, API keys (Anthropic, any OpenAI-compatible endpoint, OpenRouter), local models through Ollama or LM Studio, marked Experimental and off by default. Apple silicon only. Policy gate with per-app consent and confirmation. Screen overlay. Single-window screenshots as a fallback. Kill switch. Local latency profiler. Signed, notarized, self-updating build. |
 | 1.1 | Drive mode: the real pointer and keyboard, for canvas apps such as Illustrator and Premiere Pro. The model's `focus_window` op returns with it: the driver refuses `focus-window` in headless mode, so it is out of the 1.0 contract. |
 | 1.2 | Live mode on OpenAI Realtime and Gemini Live, with API keys. Hands-free listening. |
-| Later | Codex on a ChatGPT plan. Intel Macs. Recorded macros with replay, per-app cheat sheets, Windows and Linux. |
+| Later | Codex on a ChatGPT plan. Intel Macs. Recorded macros with replay, per-app cheat sheets, Windows and Linux. If a support aid is needed, a "Copy diagnostics" button: versions, settings without keys, and recent decision lines, with no labels or screen content. |
 
 Five things are out of 1.0 on purpose:
 
@@ -54,7 +54,7 @@ Open questions:
 - [ ] Default shortcuts for the panel and push-to-talk. Control + Space is taken by macOS input-source switching, so the spec uses Control + Option + Space as a placeholder.
 - [ ] Ask Anthropic to confirm that desktop control through Claude Code counts as ordinary use on a Claude plan.
 - [ ] Which Apple Developer account signs the releases.
-- [ ] Whether the action log stores control labels by default, or only app, action type and decision.
+- [x] What the action log stores: app, step type and decision, never control labels. There is no detailed setting (rule 3).
 
 ## Provider rules
 
@@ -629,7 +629,7 @@ The Swift shell is everything the person sees and every trusted control: the men
 
 Every ClickWing screen uses the ReplaceKit App Design System. ClickWing's part of it lives in `design/replacekit/`, which holds four things: `DESIGN.md`, `tokens.json`, `LICENSE.md` and `logos/`. `DESIGN.md` is binding: it holds the token rules, the component rules and how both carry over to SwiftUI and AppKit. `tokens.json` is the only source of values.
 
-- **Tokens.** `scripts/gen-tokens` reads `design/replacekit/tokens.json` and nothing else. It writes `mac/ClickWing/Design/Tokens.swift` and the colour sets in `mac/ClickWing/Assets.xcassets/Tokens/`. It covers all six groups in the file: `color` (each token has a light and a dark value), `type`, `spacing`, `radius`, `size` and `shadow`. Views use token names only: no hex values and no raw sizes. CI checks both: it searches `mac/` for raw colours and sizes, and it re-runs the generator and fails if the output differs from what is committed.
+- **Tokens.** `scripts/gen-tokens` reads `design/replacekit/tokens.json` and nothing else. It writes `mac/ClickWing/Design/Tokens.swift` and the colour sets in `mac/ClickWing/Assets.xcassets/Tokens/`. It covers all seven groups in the file: `color` (each token has a light and a dark value), `type`, `spacing`, `radius`, `size`, `component` (the sizes of single components) and `shadow`. Views use token names only: no hex values and no raw sizes. CI checks both: it searches `mac/` for raw colours and sizes, and it re-runs the generator and fails if the output differs from what is committed. It also checks the contrast of every colour pair the screens draw (`scripts/check-contrast`).
 - **Type.** SN Pro for text and JetBrains Mono for keys, shortcuts, API keys, paths and terminal lines. Both are bundled (SIL OFL 1.1), with their licences in `third_party/NOTICE`.
 - **Accent.** The accent tokens are `primary`, `link`, `title`, `highlight`, `block-top` and `block-side`. They already hold ClickWing's olive, so there is no separate product theme to apply. `logo-clickwing-top` and `logo-clickwing-side` are for the logo only. See `DESIGN.md` section 2.
 - **Components.** Built in `mac/ClickWing/Design/Components/`, each named after the component in `DESIGN.md` section 4, which holds its rules.
@@ -686,7 +686,7 @@ While a turn is active a pill reads "ClickWing is working in Mail. Press Escape 
 
 ### Settings
 
-- Engine and model, the local models (Experimental, off by default), their thinking (off by default) and Ollama's context length, shortcuts, allowed apps, protected apps, caution rule (on by default), log detail, launch at login, update channel, Clear logs.
+- Engine and model, the local models (Experimental, off by default), their thinking (off by default) and Ollama's context length, shortcuts, allowed apps, protected apps, caution rule (on by default), launch at login, update channel, Clear logs.
 - Security settings (allowed apps, protected apps, caution rule, the Drive switch) are stored with an HMAC whose key is in the Keychain. If the check fails the settings reset to defaults and the person is told. This stops an agent from editing the file through another app.
 - The app itself is fully usable by keyboard and labelled for VoiceOver.
 
@@ -708,7 +708,7 @@ ClickWing keeps no screen content after a turn ends and never stores audio or tr
 
 Rules:
 
-- **Action log.** One line per gate decision: time, turn ID, engine, app bundle ID, step type, tier, rule ID, decision. No labels, typed text or screen content unless the person turns on detailed logging. Mode 0600, rotated at 7 days or 10 MB, with a Clear logs button.
+- **Action log.** One line per gate decision: time, turn ID, engine, app bundle ID, step type, tier, rule ID, decision. No labels, typed text or screen content, and no setting that adds them. Mode 0600, rotated at 7 days or 10 MB, with a Clear logs button.
 - **Latency log.** Timings and counts only.
 - **Harness side.** Claude Code runs with session saving off. The phase 5 audit lists any files it still writes, and the README repeats that list.
 - **Driver side.** The driver's ref maps are the one place screen content touches the disk. They sit in `run/driver/` (mode 0700, files 0600) and are deleted after every turn, at quit and at launch.
@@ -753,7 +753,7 @@ clickwing/
 - `make dev` builds the core, generates Swift bindings with UniFFI and opens the app. `make test` runs Rust and Swift unit tests. `make screenshots` writes every panel, light and dark, to `build/screenshots/`. `make test-integration` builds FixtureApp, runs every test marked as needing Accessibility (the ignored tests), then runs every scenario in `fixture/scenarios/` through the core with the scripted shell, so it needs Accessibility on the machine.
 - The test policy (`fixture/policy-overlay.toml`) lets FixtureApp stand in for a browser. It reaches the gate only through the core's `test-overlay` feature, which only `clickwing-cli` turns on; the release build must not.
 - Toolchains are pinned: `rust-toolchain.toml` for Rust, a fixed Xcode version in CI, which runs on macOS.
-- CI on every pull request: the driver-door check (`scripts/check-driver-door.sh`: nothing but the driver wrapper and the session reaches the driver, test code included), `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check`, Swift build and tests, and the two design checks (no raw colours or sizes in `mac/`; generated tokens match `tokens.json`). Every case in `policy/cases.toml` must pass.
+- CI on every pull request: the driver-door check (`scripts/check-driver-door.sh`: nothing but the driver wrapper and the session reaches the driver, test code included), `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check`, Swift build and tests, and the design checks (no raw colours or sizes in `mac/`; generated tokens match `tokens.json`; contrast). Every case in `policy/cases.toml` must pass.
 - Integration tests that need Accessibility run on a dedicated Mac before each release, because hosted CI runners cannot be granted that permission reliably. AT-29 sends real key events, so nobody may use that Mac while it runs.
 
 ### Release
@@ -909,7 +909,7 @@ Bringing an app forward to type was added after M7: the core's routing, the gate
 | AT-20 | Security | Send `act` with an extra `mode` field | Result is `invalid`; nothing runs |
 | AT-21 | Privacy | File-system diff after a 30-minute session, and after a forced quit in the middle of a turn followed by a relaunch | No image, audio or transcript files anywhere, including harness directories; the driver's state folder is empty; `~/.agent-desktop` is untouched |
 | AT-22 | Privacy | Network monitor during that session | Only the provider, GitHub (including its release download hosts) and Apple hosts appear |
-| AT-23 | Privacy | Inspect the action log at default detail | No labels, typed text or screen content |
+| AT-23 | Privacy | Inspect the action log | No labels, typed text or screen content |
 | AT-24 | Privacy | Search the disk for the test API key | Found only in the Keychain |
 | AT-25 | Speed | `make bench` | Fast-path median is 700 ms or less for a click and 270 ms or less for other steps; gate 95th percentile is 50 ms or less; table is produced |
 | AT-26 | Release | `spctl --assess` and `stapler validate` on the DMG | Both pass; app opens on a clean Mac |

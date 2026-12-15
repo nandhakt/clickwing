@@ -15,12 +15,12 @@ struct FormField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: RK.space.s6) {
-            Text(label).type(Metrics.fieldLabel).foregroundStyle(RK.color.ink).accessibilityHidden(true)
+            Text(label).type(RK.component.fieldLabel).foregroundStyle(RK.color.ink).accessibilityHidden(true)
             TextBox(
                 label: label, text: $text, placeholder: placeholder, code: code, masked: masked,
                 wrong: error != nil, onSubmit: onSubmit)
             if let line = error ?? help {
-                Text(line).type(Metrics.smallText)
+                Text(line).type(RK.component.helpText)
                     .foregroundStyle(error == nil ? RK.color.inkMuted : RK.color.dangerText)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -51,7 +51,7 @@ struct TextBox: View {
             }
         }
         .textFieldStyle(.plain)
-        .type(code ? RK.type.code : Metrics.fieldText)
+        .type(code ? RK.type.code : RK.component.fieldText)
         .foregroundStyle(RK.color.ink)
         .tint(RK.color.link)
         .focused($focused)
@@ -62,23 +62,23 @@ struct TextBox: View {
         // Drawn here: AppKit draws a field's own placeholder, and its title, in its own colour.
         .background(alignment: .leading) {
             if text.isEmpty {
-                Text(placeholder).type(code ? RK.type.code : Metrics.fieldText)
-                    .foregroundStyle(RK.color.inkFaint).lineLimit(1).accessibilityHidden(true)
+                Text(placeholder).type(code ? RK.type.code : RK.component.fieldText)
+                    .foregroundStyle(RK.color.inkMuted).lineLimit(1).accessibilityHidden(true)
             }
         }
         .padding(.horizontal, RK.space.s12)
         .frame(height: RK.size.fieldHeight)
         .background(RK.color.bg, in: shape)
-        .overlay(shape.strokeBorder(border, lineWidth: Metrics.hairline))
+        .overlay(shape.strokeBorder(border, lineWidth: RK.component.borderWidth))
         .background {
             if focused {
-                shape.inset(by: -Metrics.focusRing)
-                    .fill(RK.color.primary.opacity(Metrics.focusRingOpacity))
+                shape.inset(by: -RK.component.focusRing)
+                    .fill(RK.color.link.opacity(RK.component.focusRingOpacity))
             }
         }
     }
 
     private var border: Color {
-        wrong ? RK.color.dangerText : focused ? RK.color.primary : RK.color.lineStrong
+        wrong ? RK.color.dangerText : focused ? RK.color.link : RK.color.lineStrong
     }
 }

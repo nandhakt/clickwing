@@ -51,7 +51,7 @@ private struct Chip<Mark: View>: View {
         .padding(.vertical, Metrics.chipPadding)
         .padding(.horizontal, RK.space.s8)
         .surface(
-            RK.color.bg, border: RK.color.bg.mix(with: ink, by: Metrics.chipBorderMix), radius: RK.radius.button)
+            RK.color.bg, border: RK.color.bg.mix(with: ink, by: RK.component.chipBorderMix), radius: RK.radius.button)
         .accessibilityElement(children: .combine)
     }
 }

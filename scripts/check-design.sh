@@ -1,7 +1,7 @@
 #!/bin/bash
 # No raw colours or sizes in the app's views (design/replacekit/DESIGN.md, section 1). Values
-# come from Tokens.swift (generated) and Metrics.swift (what DESIGN.md gives in words only).
-# Then: the generated tokens match tokens.json.
+# come from Tokens.swift (generated) and Metrics.swift (ClickWing's own layout).
+# Then: the generated tokens match tokens.json, and the colours have enough contrast.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bad=0
@@ -23,4 +23,5 @@ check "(cornerRadius|spacing|lineWidth|radius|width|height|Width|Height|minLengt
 check "\.(offset|frame|lineSpacing|blur)\([^)]*[ (:]$n" "a raw size"
 [ "$bad" = 0 ] && echo "design: no raw colours or sizes in mac/"
 scripts/gen-tokens --check && echo "design: the generated tokens match tokens.json" || bad=1
+scripts/check-contrast || bad=1
 exit "$bad"

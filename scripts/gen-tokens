@@ -87,6 +87,21 @@ def generate(tokens):
             lines.append(f"static let {short}: CGFloat = {points(t['value'])}")
         group(name, lines)
 
+    sizes = []
+    for t in tokens["component"]["tokens"]:
+        value, short = t["value"], camel(t["name"])
+        if isinstance(value, dict):
+            weight = WEIGHTS[value["fontWeight"]]
+            sizes.append(
+                f"static let {short} = TypeStyle(family: \"{families[value['family']]}\", "
+                f"size: {points(value['fontSize'])}, lineHeight: {points(value['lineHeight'])}, weight: .{weight})"
+            )
+        elif isinstance(value, str):
+            sizes.append(f"static let {short}: CGFloat = {points(value)}")
+        else:
+            sizes.append(f"static let {short} = {value:g}")
+    group("component", sizes)
+
     shadows = []
     for t in tokens["shadow"]["tokens"]:
         shape = r"(\S+) (\S+) (\S+) (rgba\(.*\))"

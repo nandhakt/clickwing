@@ -29,7 +29,7 @@ struct SwitchRow: View {
                     Text(label).type(RK.type.ui).foregroundStyle(RK.color.ink)
                     chip
                 }
-                Text(description).type(Metrics.smallText).foregroundStyle(RK.color.inkMuted)
+                Text(description).type(RK.component.helpText).foregroundStyle(RK.color.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

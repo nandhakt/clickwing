@@ -172,7 +172,7 @@ struct EngineDetails: View {
         if hasKey {
             HStack(alignment: .center, spacing: RK.space.s12) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("API key").type(Metrics.fieldLabel).foregroundStyle(RK.color.ink)
+                    Text("API key").type(RK.component.fieldLabel).foregroundStyle(RK.color.ink)
                     Text(verbatim: "••••••••••••").type(RK.type.code).foregroundStyle(RK.color.inkSecondary)
                         .accessibilityLabel("Saved in your Keychain")
                 }
@@ -211,7 +211,7 @@ struct ShortcutsSection: View {
             HStack(spacing: RK.space.s12) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Open the request panel").type(RK.type.ui).foregroundStyle(RK.color.ink)
-                    Text("Works in every app.").type(Metrics.smallText).foregroundStyle(RK.color.inkMuted)
+                    Text("Works in every app.").type(RK.component.helpText).foregroundStyle(RK.color.inkMuted)
                 }
                 Spacer(minLength: 0)
                 ShortcutRecorder(shortcut: model.settings.shortcut) { new in model.change { $0.shortcut = new } }

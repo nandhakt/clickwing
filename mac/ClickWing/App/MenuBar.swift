@@ -13,7 +13,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         (self.model, self.openPanel, self.openSettings) = (model, openPanel, openSettings)
         super.init()
         let icon = NSImage(named: "Logo/menubar")
-        icon?.size = NSSize(width: Metrics.menuBarIcon, height: Metrics.menuBarIcon)
+        icon?.size = NSSize(width: RK.component.menuBarIcon, height: RK.component.menuBarIcon)
         icon?.isTemplate = true
         item.button?.image = icon
         item.button?.setAccessibilityLabel("ClickWing")

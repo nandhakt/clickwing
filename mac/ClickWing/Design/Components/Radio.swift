@@ -10,12 +10,12 @@ struct Radio: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .top, spacing: Metrics.radioGap) {
+            HStack(alignment: .top, spacing: RK.component.choiceGap) {
                 dot
                 VStack(alignment: .leading, spacing: 0) {
                     Text(label).type(RK.type.ui).foregroundStyle(RK.color.ink)
                     if let description {
-                        Text(description).type(Metrics.smallText).foregroundStyle(RK.color.inkMuted)
+                        Text(description).type(RK.component.helpText).foregroundStyle(RK.color.inkMuted)
                     }
                 }
                 Spacer(minLength: 0)
@@ -34,19 +34,19 @@ struct Radio: View {
     private var dot: some View {
         ZStack {
             if selected {
-                Circle().fill(RK.color.blockSide).offset(x: -Metrics.radioEdge, y: Metrics.radioEdge)
+                Circle().fill(RK.color.blockSide).offset(x: -RK.component.choiceEdge, y: RK.component.choiceEdge)
                 Circle().fill(RK.color.blockTop)
-                Circle().strokeBorder(RK.color.blockSide, lineWidth: Metrics.radioBorder)
+                Circle().strokeBorder(RK.color.blockSide, lineWidth: RK.component.choiceBorder)
                 Circle().fill(RK.color.onPrimary).frame(width: Metrics.radioDot, height: Metrics.radioDot)
             } else {
                 Circle().fill(RK.color.bg)
-                Circle().strokeBorder(RK.color.lineStrong, lineWidth: Metrics.radioBorder)
+                Circle().strokeBorder(RK.color.lineStrong, lineWidth: RK.component.choiceBorder)
             }
         }
-        .frame(width: Metrics.radio, height: Metrics.radio)
+        .frame(width: RK.component.choiceSize, height: RK.component.choiceSize)
         .overlay {
             if focused {
-                Circle().inset(by: -Metrics.focusRing).stroke(RK.color.primary, lineWidth: Metrics.radioFocus)
+                Circle().inset(by: -RK.component.focusRing).stroke(RK.color.link, lineWidth: RK.component.choiceFocus)
             }
         }
     }
