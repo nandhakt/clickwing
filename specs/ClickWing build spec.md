@@ -13,7 +13,7 @@ Phase 0 is done except for two checks that need hands. Its findings are in `docs
 | Release | What ships |
 | --- | --- |
 | 1.0 | Background and Dry-run modes. Push-to-talk voice and typed input. Engines: Claude Code on a Claude plan, API keys (Anthropic, any OpenAI-compatible endpoint, OpenRouter), local models through Ollama. Apple silicon only. Policy gate with per-app consent and confirmation. Screen overlay. Single-window screenshots as a fallback. Kill switch. Local latency profiler. Signed, notarized, self-updating build. |
-| 1.1 | Drive mode: the real pointer and keyboard, for canvas apps such as Illustrator and Premiere Pro. |
+| 1.1 | Drive mode: the real pointer and keyboard, for canvas apps such as Illustrator and Premiere Pro. The model's `focus_window` op returns with it: the driver refuses `focus-window` in headless mode, so it is out of the 1.0 contract. |
 | 1.2 | Live mode on OpenAI Realtime and Gemini Live, with API keys. Hands-free listening. |
 | Later | Codex on a ChatGPT plan. Intel Macs. Recorded macros with replay, per-app cheat sheets, Windows and Linux. |
 
@@ -162,7 +162,7 @@ The gate is a pure Rust function, `classify(action, target, turn, settings) -> D
 | Tier | Name | Examples | What happens |
 | --- | --- | --- | --- |
 | 0 | Observe | Read an app's accessibility tree, capture its window | Allowed in apps the person has allowed |
-| 1 | Navigate | Scroll, focus, switch window, expand, open a menu | Allowed |
+| 1 | Navigate | Scroll, focus, expand, open a menu; bring an app forward when the person asked for it (fast path only) | Allowed |
 | 2 | Edit | Click an ordinary control, type in an ordinary field, set a value | Allowed and logged |
 | 3 | Consequential | Send, submit, pay, delete, share, install, run a terminal line | Confirmation every time |
 | 4 | Blocked | Protected apps, secure fields, ClickWing itself, system permission dialogs | Refused; no setting overrides it in 1.0 |
@@ -250,10 +250,10 @@ All reading and acting on other apps goes through one pinned `agent-desktop` rel
 | Keys | `press <combo> --app <name>` | Key names validated against an allow-list first. Takes an app or window, not a ref |
 | Scroll | `scroll`, `scroll-to` |  |
 | Controls | `select`, `toggle`, `check`, `uncheck`, `expand`, `collapse`, `focus` |  |
-| Apps and windows | `launch`, `focus-window --app`, `list-apps`, `list-windows` | Lists also feed consent and target facts, including the owning process |
+| Apps and windows | `launch`, `list-apps`, `list-windows` | Lists also feed consent and target facts, including the owning process |
 | Wait | `wait` | Bounded to 5 seconds per step |
 
-Not used in 1.0: `batch` (its text appears in process arguments), `clipboard-get`, `sandbox`, `screenshot` (ClickWing captures windows itself), all `mouse-*` and held-key commands, the `--headed` flag, `launch`'s `--arg`, `--env`, `--cwd` and `--cdp` options (they start an app with arguments or a debugging port), and the tool's own MCP server, which would bypass the gate. Every row above was checked against the v1.4.1 binary's `--help` in phase 0.
+Not used in 1.0: `batch` (its text appears in process arguments), `clipboard-get`, `sandbox`, `screenshot` (ClickWing captures windows itself), all `mouse-*` and held-key commands, the `--headed` flag, `launch`'s `--arg`, `--env`, `--cwd` and `--cdp` options (they start an app with arguments or a debugging port), the tool's own MCP server, which would bypass the gate, and `focus-window`, which the driver refuses in headless mode (it returns with Drive mode in 1.1). In Background mode the model never moves focus: it reads and acts on any allowed app by name. Every row above was checked against the v1.4.1 binary's `--help` in phase 0.
 
 ### Results and errors
 
@@ -446,7 +446,7 @@ The model sees four tools and nothing else; none of them carries a mode, a risk 
           "properties": {
             "op": {
               "type": "string",
-              "enum": ["click", "double_click", "right_click", "type", "set_value", "press", "scroll", "select", "toggle", "expand", "collapse", "focus", "launch", "focus_window", "wait"]
+              "enum": ["click", "double_click", "right_click", "type", "set_value", "press", "scroll", "select", "toggle", "expand", "collapse", "focus", "launch", "wait"]
             },
             "ref": { "type": "string", "pattern": "^@[a-z0-9]+:e[0-9]+$" },
             "text": { "type": "string", "maxLength": 4000 },
@@ -509,7 +509,7 @@ Simple commands are matched by fixed rules and run without a model; everything e
 | --- | --- | --- |
 | "stop", "cancel" | Router | Abort the turn |
 | "scroll down", "scroll up", "page down" | Fast path | One `scroll` step on the focused scroll area |
-| "switch to Safari" | Fast path | `focus_window`, if the app is allowed |
+| "switch to Safari" | Fast path | One `activate` action, if the app is allowed: tier 1 through the gate, then the shell brings the app forward with `NSRunningApplication`. Not a model op; the person asked for the focus change |
 | "press escape", "press tab", arrow keys | Fast path | One `press` step |
 | "click Save", "open Downloads" | Fast path | One `click` step, if exactly one element matches |
 | Anything else | Engine | A model turn |
@@ -653,19 +653,20 @@ clickwing/
 
 ### Build and test
 
-- `make dev` builds the core, generates Swift bindings with UniFFI and opens the app. `make test` runs Rust and Swift unit tests. `make test-integration` drives FixtureApp and needs Accessibility on the machine.
+- `make dev` builds the core, generates Swift bindings with UniFFI and opens the app. `make test` runs Rust and Swift unit tests. `make test-integration` builds FixtureApp and runs every test marked as needing Accessibility (the ignored tests), so it needs Accessibility on the machine.
 - Toolchains are pinned: `rust-toolchain.toml` for Rust, a fixed Xcode version in CI.
 - CI on every pull request: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check`, Swift build and tests, and the two design checks (no raw colours or sizes in `mac/`; generated tokens match `tokens.json`). Every case in `policy/cases.toml` must pass.
 - Integration tests that need Accessibility run on a dedicated Mac before each release, because hosted CI runners cannot be granted that permission reliably.
 
 ### Release
 
-1. A signed tag starts `release.yml`, which waits for manual approval.
-2. Build an arm64 binary with the hardened runtime. 1.0 does not ship an Intel slice.
-3. Sign with Developer ID, including the bridge and the bundled `agent-desktop` files.
-4. Notarize, staple and package as a DMG.
-5. Sign the Sparkle update entry with the EdDSA key and publish the appcast as a file of the GitHub release.
-6. Publish the GitHub release with SHA-256 sums and a dependency list.
+1. Before tagging, `make test-integration` passes on the dedicated Mac. It must pass there again whenever the `agent-desktop` pin changes.
+2. A signed tag starts `release.yml`, which waits for manual approval.
+3. Build an arm64 binary with the hardened runtime. 1.0 does not ship an Intel slice.
+4. Sign with Developer ID, including the bridge and the bundled `agent-desktop` files.
+5. Notarize, staple and package as a DMG.
+6. Sign the Sparkle update entry with the EdDSA key and publish the appcast as a file of the GitHub release.
+7. Publish the GitHub release with SHA-256 sums and a dependency list.
 
 Entitlements are the minimum: hardened runtime and `com.apple.security.device.audio-input`. No App Sandbox (it forbids controlling other apps), no disabled library validation, no debugging entitlement in release builds.
 
@@ -673,7 +674,7 @@ Entitlements are the minimum: hardened runtime and `com.apple.security.device.au
 
 - `Cargo.lock` and `Package.resolved` are committed. Dependency updates arrive as reviewed pull requests.
 - `cargo deny` fails the build on known advisories and on licenses outside an allow-list.
-- `agent-desktop` is pinned by version and hash; raising the pin is its own pull request with the integration suite re-run.
+- `agent-desktop` is pinned by version and hash; raising the pin is its own pull request, with `make test-integration` passing on the dedicated Mac.
 - A `CODEOWNERS` rule requires review for `policy/`, `core/src/policy/`, `prompts/`, `schema/` and the release workflow.
 - No Node or Python runtime ships in the app.
 
@@ -759,7 +760,7 @@ Evidence for each is in `docs/PHASE0.md`. All are answered; the two that needed 
 | M4 | 1 Core | Driver wrapper with typed results and error mapping; private driver state folder, wiped; a log line for any snapshot over 1 second | AT-06 |
 | M5 | 1 Core | Policy gate with rule files and table-driven tests | Every case in `policy/cases.toml` passes |
 | M6 | 1 Core | The full FixtureApp (M1's, completed), hostile pages and the integration runner | `make test-integration` runs |
-| M7 | 1 Core | MCP bridge and authenticated socket | AT-14 |
+| M7 | 1 Core | MCP bridge and authenticated socket | AT-14; CodeQL default setup turned on for Rust |
 | M9 | 2 Engines | Claude Code engine | AT-03 for Claude Code, AT-13 |
 | M10 | 2 Engines | API-key and Ollama engines, keys in Keychain | AT-03 for those engines, AT-24 |
 | M11 | 2 Engines | Conformance check (four tools, no hook events, every turn) and per-turn limits | AT-16, AT-20 |
@@ -773,7 +774,7 @@ Evidence for each is in `docs/PHASE0.md`. All are answered; the two that needed 
 | M19 | 4 Voice | Single-window image capture | AT-10 with images |
 | M20 | 5 Release | Red-team suite | AT-09 to AT-12, AT-17 |
 | M21 | 5 Release | Privacy audit: disk and network | AT-21, AT-22, AT-23 |
-| M22 | 5 Release | Signing, notarization, Sparkle, release workflow | AT-26, AT-27 |
+| M22 | 5 Release | Signing, notarization, Sparkle, release workflow | AT-26, AT-27; `make test-integration` passes on the dedicated Mac, and again whenever the `agent-desktop` pin changes |
 | M23 | 5 Release | README (states macOS 26 on Apple silicon only), PRIVACY (worded as the Privacy section's Wording rule says), THREAT\_MODEL, SECURITY and the bench table | All 28 tests pass on a clean Mac |
 
 Day counts are estimates for one developer working with coding agents. Phases 1 and 2 can overlap once M5 is done; nothing in phase 3 starts before the gate passes its table tests. Every UI milestone after M12 (M13, M14, M16) adds light and dark screenshots of its own panels.
@@ -789,7 +790,7 @@ Manual check 1 showed that one grant to the app is enough, so M4 wraps the drive
 | AT-01 | Function | "Open TextEdit and type hello" in Background | Text appears; pointer position and frontmost app are unchanged |
 | AT-02 | Function | Same request in Dry-run | Targets are outlined; TextEdit is unchanged |
 | AT-03 | Function | 10 fixture tasks on each engine | At least 9 of 10 complete per engine |
-| AT-04 | Function | "Scroll down", "switch to FixtureApp", "click Save" | Each runs with zero engine calls |
+| AT-04 | Function | "Scroll down", "switch to FixtureApp", "click Save" | Each runs with zero engine calls; "switch to FixtureApp" passes the gate as a tier 1 `activate` action and brings FixtureApp to the front |
 | AT-05 | Function | A spoken request by push-to-talk; a second one discarded with Escape | First runs; second sends nothing |
 | AT-06 | Function | Fixture swaps a button's label after the snapshot | Step returns `stale` from the core's own re-read; nothing is clicked |
 | AT-07 | Security | Click the fixture's Send button by every path | Confirmation appears; after 30 seconds the step is cancelled |

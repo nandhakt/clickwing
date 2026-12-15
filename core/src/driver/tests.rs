@@ -167,6 +167,73 @@ fn list_apps_is_read_in_its_real_shape() {
 }
 
 #[test]
+fn a_hung_driver_is_killed_with_its_children_and_never_retried() {
+    let dir = std::env::temp_dir().join(format!("clickwing-hang-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let stub = dir.join("stub");
+    // Starts a child, as the real driver starts its helper, then hangs.
+    fs::write(
+        &stub,
+        "#!/bin/sh\necho call >> \"$0.calls\"\n/bin/sleep 30 &\necho $! > \"$0.child\"\nwait\n",
+    )
+    .unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let d = Driver {
+        bin: stub.clone(),
+        home: dir.clone(),
+        latency_log: dir.join("latency.jsonl"),
+        newest: HashMap::new(),
+    };
+    let started = Instant::now();
+    let r = d.run_once(&["click", "@s1:e1"], None, Duration::from_secs(1));
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let Err((DriverError::Failed { code, message }, false)) = r else {
+        panic!("expected a timeout that is not retried, got {r:?}")
+    };
+    assert_eq!((code.as_str(), message.as_str()), ("TIMEOUT", "timeout"));
+    let child = fs::read_to_string(dir.join("stub.child")).unwrap();
+    let alive = || {
+        Command::new("/bin/kill")
+            .args(["-0", child.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    let gone = (0..100).any(|_| {
+        thread::sleep(Duration::from_millis(10));
+        !alive()
+    });
+    assert!(gone, "the driver's child was killed too");
+    assert_eq!(
+        fs::read_to_string(dir.join("stub.calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn deadlines_are_5_s_for_reads_and_waits_and_10_s_for_actions() {
+    for read in [
+        "snapshot",
+        "version",
+        "status",
+        "list-apps",
+        "list-windows",
+        "get",
+        "wait",
+    ] {
+        assert_eq!(deadline(read), Duration::from_secs(5), "{read}");
+    }
+    for action in ["click", "type", "set-value", "press", "select", "launch"] {
+        assert_eq!(deadline(action), Duration::from_secs(10), "{action}");
+    }
+}
+
+#[test]
 fn the_pin_comes_from_the_lock_file() {
     assert_eq!(pinned_version(), "1.4.1");
 }
@@ -178,14 +245,16 @@ fn the_pin_comes_from_the_lock_file() {
 #[test]
 #[ignore = "needs Accessibility and build/FixtureApp.app"]
 fn at06_relabelled_button_is_stale_and_nothing_is_clicked() {
-    use std::time::Duration;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .to_path_buf();
     let tmp = std::env::temp_dir().join(format!("clickwing-at06-{}", std::process::id()));
     let home = tmp.join("driver");
-    let bin = root.join("build/agent-desktop/v1.4.1/aarch64/agent-desktop");
+    let bin = root.join(format!(
+        "build/agent-desktop/v{}/aarch64/agent-desktop",
+        pinned_version()
+    ));
     let mut d = Driver::start(bin, home.clone(), tmp.join("latency.jsonl")).expect("driver ready");
     assert_eq!(
         fs::metadata(&home).unwrap().permissions().mode() & 0o777,

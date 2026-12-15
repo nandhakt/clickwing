@@ -64,9 +64,9 @@ The maintainer made the repository public on 2026-12-15 and switched on:
 - secret protection with push protection;
 - a ruleset named `main` on the default branch, active, with an empty bypass list: deletions restricted, force pushes blocked, and the `test` status check (GitHub Actions) required.
 
-Left off for now: CodeQL, AI scanning, Dependabot version updates and automatic dependency submission. Version updates and CodeQL for Rust are to be proposed when the first real dependency arrives.
+Left off for now: CodeQL, AI scanning and automatic dependency submission. CodeQL's default setup for Rust is part of M7's done-when. Dependabot version updates came on with the first dependency (M4): `.github/dependabot.yml` checks Cargo and GitHub Actions weekly, with the same 7-day cooldown as Cargo.
 
-Because of the required check, a commit is pushed to a short-lived branch first, `test` must pass there, and only then is the same commit pushed to `main` as a fast-forward; the branch is then deleted. `ci.yml` therefore runs on a push to any branch, not only `main`. Dependabot security pull requests are for the maintainer to merge.
+Because of the required check, a commit is pushed to a short-lived branch first, `test` must pass there, and only then is the same commit pushed to `main` as a fast-forward; the branch is then deleted. `ci.yml` therefore runs on a push to any branch, not only `main`. Dependabot pull requests, security or version, go through the same `test` check and are for the maintainer to merge.
 
 ## D11. How the driver wrapper re-reads, and what it leaves out (2026-12-15)
 
@@ -80,4 +80,6 @@ M4, `core/src/driver/`. Each point was checked against the pinned v1.4.1 binary.
 - **No step for `check` or `uncheck`.** They are in the spec's command table but not among the tool contract's ops.
 - **AT-06 is an ignored test in the core** until M6 brings `make test-integration`. With the re-read removed from `act`, it fails: the driver clicks "Delete All".
 
-Open, for the maintainer: `focus-window` is refused headless (`POLICY_DENIED`), so the contract's `focus_window` op returns `driver_error` in Background mode. The wrapper passes it through unchanged until the spec decides, for example to keep the op for Drive mode only.
+- **Every driver call has a deadline:** 5 seconds for reads and for `wait` (the spec's wait bound), 10 seconds for actions. The driver runs in its own process group; on expiry the whole group is killed, which ends the helper it starts too, and the step is a `driver_error` with the reason `timeout`. A timeout is never retried, even when a driver-reported one says retry is safe. 10 seconds is enough for typing: headless, 4,000 characters went to the fixture in one chunk in 0.2 seconds.
+
+**`focus_window` is out of the 1.0 contract** (decided 2026-12-15). `focus-window` is refused headless (`POLICY_DENIED`), so the op could only fail in Background mode. The model never moves focus there: it reads and acts on any allowed app by name. The op returns with Drive mode in 1.1. The fast-path command "switch to <app>" stays: it is a tier 1 `activate` action through the gate, and the Mac shell brings the app forward with `NSRunningApplication`, because the person asked for it. AT-04 covers it. The spec's op list, command table, fast-path table and AT-04 were changed to match.

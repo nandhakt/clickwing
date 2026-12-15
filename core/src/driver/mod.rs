@@ -15,11 +15,13 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LOCK: &str = include_str!("../../../third_party/agent-desktop.lock");
 const SLOW_SNAPSHOT_MS: u128 = 1_000;
@@ -86,7 +88,6 @@ pub enum Step {
     Collapse(String),
     Focus(String),
     Launch(String),
-    FocusWindow(String),
     /// Wait until `text` appears in the app, at most 5 seconds.
     Wait {
         app: String,
@@ -104,7 +105,7 @@ impl Step {
             | SetValue { target, .. }
             | Scroll { target, .. }
             | Select { target, .. } => Some(target),
-            Press { .. } | Launch(_) | FocusWindow(_) | Wait { .. } => None,
+            Press { .. } | Launch(_) | Wait { .. } => None,
         }
     }
 
@@ -129,7 +130,6 @@ impl Step {
             Select { target, option } => (v(&["select", target, "--", option]), None),
             Press { app, key } => (v(&["press", &format!("--app={app}"), "--", key]), None),
             Launch(app) => (v(&["launch", &format!("--app={app}")]), None),
-            FocusWindow(app) => (v(&["focus-window", &format!("--app={app}")]), None),
             Wait { app, text } => (
                 v(&[
                     "wait",
@@ -286,10 +286,12 @@ impl Driver {
             .ok_or(DriverError::Stale { fresh: None })
     }
 
-    /// One retry, and only when the driver says it is safe.
+    /// One retry, and only when the driver says it is safe. Never after a timeout.
     fn run<S: AsRef<OsStr>>(&self, args: &[S], stdin: Option<&str>) -> Result<Value, DriverError> {
-        match self.run_once(args, stdin) {
-            Err((_, true)) => self.run_once(args, stdin),
+        let first = args.first().map_or(OsStr::new(""), |a| a.as_ref());
+        let limit = deadline(&first.to_string_lossy());
+        match self.run_once(args, stdin, limit) {
+            Err((_, true)) => self.run_once(args, stdin, limit),
             r => r,
         }
         .map_err(|(e, _)| e)
@@ -299,13 +301,14 @@ impl Driver {
         &self,
         args: &[S],
         stdin: Option<&str>,
+        limit: Duration,
     ) -> Result<Value, (DriverError, bool)> {
-        // ponytail: no timeout of our own; the driver bounds its reads at 3 to 5 s.
-        // Add one with the kill switch (M15) if a step is ever seen to hang.
+        let io = |e| (io_failed(e), false);
         let mut child = Command::new(&self.bin)
             .args(args)
             .env_clear()
             .env("AGENT_DESKTOP_HOME", &self.home)
+            .process_group(0) // its own group, so a timeout also ends the helper it starts
             .stdin(if stdin.is_some() {
                 Stdio::piped()
             } else {
@@ -314,16 +317,39 @@ impl Driver {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| (io_failed(e), false))?;
+            .map_err(io)?;
+        // Writing and reading on their own threads, so a driver that stops reading or
+        // writing cannot hold this one past the deadline.
         if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            pipe.write_all(text.as_bytes())
-                .map_err(|e| (io_failed(e), false))?;
+            let text = text.to_owned();
+            thread::spawn(move || pipe.write_all(text.as_bytes()));
         }
-        let out = child
-            .wait_with_output()
-            .map_err(|e| (io_failed(e), false))?;
-        let data = parse(&out.stdout)?;
-        if !out.status.success() {
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let reader = thread::spawn(move || {
+            let mut buf = Vec::new();
+            stdout.read_to_end(&mut buf).map(|_| buf)
+        });
+        let started = Instant::now();
+        // ponytail: polls every 5 ms, which adds up to 5 ms to a call; a child-exit
+        // notification needs unsafe code or a new dependency.
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(io)? {
+                break status;
+            }
+            if started.elapsed() >= limit {
+                let group = format!("-{}", child.id());
+                let _ = Command::new("/bin/kill")
+                    .args(["-s", "KILL", "--", &group])
+                    .status();
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err((failed("TIMEOUT", "timeout"), false));
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        let out = reader.join().unwrap_or(Ok(Vec::new())).map_err(io)?;
+        let data = parse(&out)?;
+        if !status.success() {
             return Err((failed("EXIT", "driver exited non-zero after ok"), false));
         }
         Ok(data)
@@ -342,6 +368,18 @@ impl Driver {
         let line = json!({ "ts": ts, "event": "slow_snapshot", "bundle_id": bundle_id,
                            "nodes": nodes, "ms": ms as u64 });
         let _ = append_private(&self.latency_log, &line.to_string());
+    }
+}
+
+/// How long one driver call may take before its process group is killed: 5 seconds for
+/// reads and for `wait` (the spec's wait bound), 10 seconds for actions.
+fn deadline(command: &str) -> Duration {
+    match command {
+        "click" | "double-click" | "right-click" | "type" | "set-value" | "press" | "scroll"
+        | "select" | "toggle" | "expand" | "collapse" | "focus" | "launch" => {
+            Duration::from_secs(10)
+        }
+        _ => Duration::from_secs(5),
     }
 }
 
@@ -369,7 +407,8 @@ fn parse(stdout: &[u8]) -> Result<Value, (DriverError, bool)> {
         return Ok(env["data"].take());
     }
     let e = &mut env["error"];
-    let safe = e["disposition"]["retry"] == "safe";
+    // A timeout is never retried, whatever the disposition says.
+    let safe = e["disposition"]["retry"] == "safe" && e["code"] != "TIMEOUT";
     let err = match e["code"].as_str().unwrap_or("UNKNOWN") {
         "STALE_REF" | "SNAPSHOT_NOT_FOUND" => DriverError::Stale { fresh: None },
         "AMBIGUOUS_TARGET" => DriverError::Ambiguous {

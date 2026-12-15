@@ -72,11 +72,11 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | Command | Does |
 | --- | --- |
 | `make test` | Everything CI runs: secret scan, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` |
-| `cargo test -p clickwing-core -- --ignored` | AT-06 against the real FixtureApp. Needs Accessibility for the app running it, no FixtureApp already open, `build/FixtureApp.app`, and the pinned driver unpacked in `build/agent-desktop/v1.4.1/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`) |
+| `make test-integration` | Builds FixtureApp and runs every ignored test: the ones that need Accessibility, AT-06 among them. Needs Accessibility for the app running it, no FixtureApp already open, and the pinned driver unpacked in `build/agent-desktop/<version>/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`). Must pass on the dedicated Mac before a release and whenever the pin changes |
 | `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app` |
 | `SIGN_ID=<identity hash> spike/SpikeApp/build.sh` | Builds the signed phase 0 test app |
 
-`make dev`, `make test-integration` and `make bench` arrive with the milestones that give them something to run (M12, M6, M18).
+`make dev` and `make bench` arrive with the milestones that give them something to run (M12, M18). A test that needs Accessibility is marked `#[ignore]` with its reason, so `make test` and CI skip it and `make test-integration` runs it.
 
 ## Status
 
