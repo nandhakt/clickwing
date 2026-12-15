@@ -124,6 +124,7 @@ fn only_refs_from_the_newest_snapshot_are_accepted() {
         bin: "/nonexistent".into(),
         home: "/nonexistent".into(),
         latency_log: "/nonexistent".into(),
+        slow_after: u128::MAX,
         newest: HashMap::new(),
     };
     let (snap, facts) = read_snapshot("FixtureApp", data(SNAPSHOT)).unwrap();
@@ -166,6 +167,7 @@ fn slow_snapshot_line_is_private_and_holds_no_screen_content() {
         bin: "/nonexistent".into(),
         home: dir.clone(),
         latency_log: log.clone(),
+        slow_after: 0,
         newest: HashMap::new(),
     };
     d.log_slow("FixtureApp", 4, 1_234);
@@ -222,6 +224,7 @@ fn the_model_reads_whole_trees_capped_by_a_skeleton_and_the_re_read_reads_contro
         bin: stub,
         home: dir.clone(),
         latency_log: dir.join("latency.jsonl"),
+        slow_after: u128::MAX,
         newest: HashMap::new(),
     };
     let s = d.snapshot("FixtureApp", None).unwrap();
@@ -231,11 +234,7 @@ fn the_model_reads_whole_trees_capped_by_a_skeleton_and_the_re_read_reads_contro
     );
     let _ = d.verify("@s1:e1");
     let calls = fs::read_to_string(dir.join("stub.calls")).unwrap();
-    // Under load a read can pass 1 second, and the slow-read log then calls list-apps.
-    let calls: Vec<&str> = calls
-        .lines()
-        .filter(|c| c.starts_with("snapshot"))
-        .collect();
+    let calls: Vec<&str> = calls.lines().collect();
     assert_eq!(
         calls,
         [
@@ -244,6 +243,11 @@ fn the_model_reads_whole_trees_capped_by_a_skeleton_and_the_re_read_reads_contro
             "snapshot --app=FixtureApp --compact --include-bounds -i --root=@s1:e1",
         ]
     );
+    // The threshold, not the clock, decides: at 0 every read is slow and looks up the app.
+    d.slow_after = 0;
+    d.snapshot("FixtureApp", None).unwrap();
+    let calls = fs::read_to_string(dir.join("stub.calls")).unwrap();
+    assert_eq!(calls.lines().last(), Some("list-apps"));
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -264,6 +268,7 @@ fn a_hung_driver_is_killed_with_its_children_and_never_retried() {
         bin: stub.clone(),
         home: dir.clone(),
         latency_log: dir.join("latency.jsonl"),
+        slow_after: u128::MAX,
         newest: HashMap::new(),
     };
     let started = Instant::now();

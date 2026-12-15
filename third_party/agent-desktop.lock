@@ -2,7 +2,7 @@
 # Source: https://github.com/vercel-labs/agent-desktop/releases/tag/v1.4.1 (Apache-2.0)
 # Archive lines were checked against the release's checksums.txt on 2026-12-15.
 # Binary lines (arch, file, SHA-256 of the unpacked file) are added when the archives are
-# unpacked; spike/SpikeApp/build.sh refuses a driver that does not match them.
+# unpacked; check them before using a downloaded driver.
 version v1.4.1
 archive agent-desktop-v1.4.1-aarch64-apple-darwin.tar.gz 2954c39e95c9091092f3a7422be3c996cb272022dcc4e1bbe4ebb2263f61c038
 archive agent-desktop-v1.4.1-x86_64-apple-darwin.tar.gz d8d0b4705f353ac666c4ce775c72d2d196c16d63514aa75a36b6a903b9f77710

@@ -75,7 +75,7 @@ fn a_bridge_with_the_wrong_token_gets_nothing() {
 
 /// AT-14 on the build Mac: the bridge signed by the team is served; the same binary signed ad
 /// hoc, with the right identifier and the token, is refused. Needs `SIGN_ID`, the hash of a
-/// codesigning identity in the keychain, as for `spike/SpikeApp/build.sh`.
+/// codesigning identity with a team, in the keychain.
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "needs a codesigning identity: SIGN_ID=<hash>"]

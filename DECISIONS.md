@@ -151,3 +151,11 @@ M7: `bridge/`, `core/src/bridge_server/`, `schema/tools.json`.
 - **CodeQL default setup is not on.** GitHub's API detects Rust but will not take `rust` as a language to select, so default setup can only be turned on for every detected language, which would also scan phase 0's C and Swift in `spike/`. Waiting on the maintainer.
 
 Once, under load, the skeleton test saw an extra recorded call: the stub's read took over a second, so the slow-read log looked up the app with `list-apps`. The test now compares only the snapshot calls. Test folders named by process ID are also emptied first, so an old folder can never be read.
+
+## D16. After the M7 review (2026-12-15)
+
+- **`spike/` is deleted.** Phase 0 is recorded in `docs/PHASE0.md`, and the scripts stay in the git history. The driver-door check has no exception left.
+- **CodeQL default setup is on for every language GitHub detects,** as the maintainer decided; it is not a required check, and `test` stays the only one.
+- **Annotate limits:** at most 20 shapes per call (the schema's `maxItems`) and 50 on screen at once; past either, the call is `invalid` and draws nothing. A `clear` removes everything before it, and the count at the end of the call is the one checked, so `[50 outlines on screen] + clear + outline` is valid. `core/src/annotate.rs` counts, with its cases; the shell draws (M13).
+- **Combo boxes are a known limit in the spec,** with `fixture/scenarios/combo-box.toml` as the evidence.
+- **The slow-read threshold is a field of the driver wrapper** (`slow_after`, 1 second in use). Tests set it, so a loaded machine cannot add the slow-read log's `list-apps` call to what they record. This replaces D15's filter on recorded calls.

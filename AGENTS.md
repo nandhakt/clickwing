@@ -70,7 +70,6 @@ policy/                 the gate's rules (consequential, shortcuts, protected) a
 fixture/                FixtureApp/ (the test window, built as FixtureApp and FixtureNotes), pages/ (hostile web pages),
                         scenarios/ (one TOML file per check), policy-overlay.toml (the test policy)
 specs/                  the build spec and its one-page summary
-spike/                  phase 0 throwaway scripts and the signed test app; not shipped
 third_party/            agent-desktop.lock (the pinned driver), its usage guide, NOTICE
 .github/                workflows/ci.yml, CODEOWNERS
 ```
@@ -82,7 +81,6 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | `make test` | Everything CI runs: secret scan, the driver-door check, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` |
 | `make test-integration` | Builds FixtureApp, runs every ignored test (the ones that need Accessibility, AT-06 among them), then every scenario in `fixture/scenarios/`. Needs Accessibility for the app running it, `SIGN_ID` set to the hash of a codesigning identity with a team (for AT-14), no FixtureApp already open, and the pinned driver unpacked in `build/agent-desktop/<version>/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`). Must pass on the dedicated Mac before a release and whenever the pin changes |
 | `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app` and `build/FixtureNotes.app` |
-| `SIGN_ID=<identity hash> spike/SpikeApp/build.sh` | Builds the signed phase 0 test app |
 
 `make dev` and `make bench` arrive with the milestones that give them something to run (M12, M18). A test that needs Accessibility is marked `#[ignore]` with its reason, so `make test` and CI skip it and `make test-integration` runs it.
 
@@ -94,7 +92,7 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | M3 Repository skeleton, CI, rule files | Done |
 | M4 Driver wrapper | Done. AT-06 passes on the build Mac |
 | M5 Policy gate | Done. All cases in `policy/cases.toml` pass |
-| M6 FixtureApp, hostile pages, integration runner | Done. `make test-integration` runs: 13 scenarios pass, AT-17 included |
+| M6 FixtureApp, hostile pages, integration runner | Done. `make test-integration` runs: 14 scenarios pass, AT-17 included |
 | M7 MCP bridge and authenticated socket | Done but for CodeQL. AT-14 passes on the build Mac. CodeQL waits on the maintainer (`DECISIONS.md`, D15) |
 | M9 to M23 | Not started. M8 was removed with Codex |
 

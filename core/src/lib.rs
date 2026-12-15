@@ -9,3 +9,5 @@ pub mod policy;
 pub mod session;
 // The socket the MCP bridge relays tool calls through: token and signature checked first.
 pub mod bridge_server;
+// The limits on annotate: shapes per call and on screen.
+pub mod annotate;

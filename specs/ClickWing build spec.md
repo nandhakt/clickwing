@@ -45,7 +45,7 @@ These choices are fixed for 1.0; each one removes a class of bug or risk.
 | Distribution | Developer ID signed, notarized DMG, Sparkle updates from GitHub releases, outside the Mac App Store. | Controlling other apps is impossible inside the App Sandbox. |
 | Code origin | Everything is written fresh under MIT, including the Sparkle setup, the Keychain wrapper, the shortcut recorder and the release workflow. No code is copied from other projects. | Everything in the repository can be MIT without question. |
 | Interface | Every screen uses the ReplaceKit App Design System, as `design/replacekit/DESIGN.md` applies it. | One look across ReplaceKit apps, and a fixed visual line between trusted UI and model content. |
-| Bundle ID | `com.replacekit.clickwing`, one value, `BUNDLE_ID` in `App.xcconfig`. Nothing else spells it out; the test apps append `.spike` and `.fixture`. | It can be confirmed, or changed, in one place before signing. |
+| Bundle ID | `com.replacekit.clickwing`, one value, `BUNDLE_ID` in `App.xcconfig`. Nothing else spells it out; the test apps append `.fixture` and `.fixture.notes`. | It can be confirmed, or changed, in one place before signing. |
 
 Open questions:
 
@@ -290,7 +290,8 @@ The gate needs role, label, frame, owning process, whether the field is secure a
 ### Known limits
 
 - Apps with thin accessibility trees (canvas editors, games, some video players) can be read by screenshot but not driven until Drive mode.
-- Pop-up menus cannot be opened or chosen from until Drive mode. Headless, the driver refuses `select`, `click` and `expand` on a pop-up button (`POLICY_DENIED`), so no menu surface opens. Lists take `select` and clicks on rows; combo boxes take `select` and `set_value`.
+- Pop-up menus cannot be opened or chosen from until Drive mode. Headless, the driver refuses `select`, `click` and `expand` on a pop-up button (`POLICY_DENIED`), so no menu surface opens. Lists take `select` and clicks on rows.
+- Combo boxes: `select` and `set_value` change the text, but the app's own action may not fire, so an app that acts only on that action may not notice the change. Evidence: `fixture/scenarios/combo-box.toml`, where Size shows Large and the fixture's action never ran.
 - Electron apps and browsers expose large trees; use the skeleton-then-drill pattern and cap a snapshot at 6,000 tokens.
 - 1.0 does not attach to browsers through a debugging port. That port is a wider attack surface than the accessibility tree.
 - The Accessibility grant is attributed to ClickWing.app when the bundled driver runs. In phase 0's manual check 1, macOS prompted for the app alone, listed only the app, and one grant to the app let the bundled driver read and click; the driver and its helper never need a grant of their own. The CLI is kept.
@@ -496,7 +497,7 @@ Result:
 
 ### `annotate` and `ask_user`
 
-- `annotate` takes a list of shapes (`outline`, `arrow`, `label`, `checklist`, `clear`), each tied to a ref or to coordinates from 0 to 1,000 within the target window. Label text is capped at 80 characters. Drawings use one fixed style, cannot overlap trusted panels and are cleared when the turn ends.
+- `annotate` takes a list of shapes (`outline`, `arrow`, `label`, `checklist`, `clear`), each tied to a ref or to coordinates from 0 to 1,000 within the target window. Label text is capped at 80 characters. At most 20 shapes per call and 50 on screen at once: a call past either limit returns `invalid` and draws nothing. A `clear` removes everything drawn before it, and the count when the call ends is the one checked. Drawings use one fixed style, cannot overlap trusted panels and are cleared when the turn ends.
 - `ask_user` takes a question of up to 300 characters and up to 4 choices. It returns the answer or `dismissed`, and pauses the turn clock while it waits.
 
 ```json
@@ -510,6 +511,7 @@ Result:
       "shapes": {
         "type": "array",
         "minItems": 1,
+        "maxItems": 20,
         "items": {
           "type": "object",
           "properties": {

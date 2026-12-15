@@ -169,6 +169,9 @@ pub struct Driver {
     bin: PathBuf,
     home: PathBuf,
     latency_log: PathBuf,
+    /// A read slower than this many milliseconds is logged. Tests set it, so timing on a
+    /// loaded machine cannot change which driver calls they see.
+    pub(crate) slow_after: u128,
     /// The newest snapshot per app.
     newest: HashMap<String, Newest>,
 }
@@ -183,6 +186,7 @@ impl Driver {
             bin,
             home,
             latency_log,
+            slow_after: SLOW_SNAPSHOT_MS,
             newest: HashMap::new(),
         };
         d.wipe()?;
@@ -230,7 +234,7 @@ impl Driver {
         }
         let ms = started.elapsed().as_millis();
         let (snap, facts) = read_snapshot(app, data)?;
-        if ms > SLOW_SNAPSHOT_MS {
+        if ms > self.slow_after {
             self.log_slow(app, count_nodes(&snap.tree), ms);
         }
         match (root, self.newest.get_mut(app)) {

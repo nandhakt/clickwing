@@ -3,12 +3,11 @@
 # (core/src/driver/) and the session (core/src/session.rs, core/src/session/) may call it.
 # Fails if any other source file names the driver's module, its binary or its folder variable,
 # or if the core starts a process anywhere but the wrapper. Test code included.
-# spike/ is phase 0's archive, which predates the gate; it is never built or shipped.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 allowed='^(core/src/driver/|core/src/session\.rs$|core/src/session/)'
 files=$(git ls-files --cached --others --exclude-standard -- '*.rs' '*.swift' '*.sh' '*.py' '*.js' \
-  | grep -Ev "$allowed" | grep -Ev '^spike/' | grep -v '^scripts/check-driver-door\.sh$' || true)
+  | grep -Ev "$allowed" | grep -v '^scripts/check-driver-door\.sh$' || true)
 bad=0
 check() {  # pattern, files, why
   local hits

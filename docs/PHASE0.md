@@ -1,6 +1,6 @@
 # Phase 0 findings
 
-Run on 2026-12-15 on one Mac: Apple silicon, macOS 26.5.2, Xcode 26.6, Claude Code 2.1.346 on a Claude plan, Codex 0.177.4 on a ChatGPT account. Raw outputs were kept in the git-ignored `build/phase0/`, because they name local paths and accounts, and were deleted with `build/` after the folder was renamed; this file is the record. The scripts that produced them are in `spike/`.
+Run on 2026-12-15 on one Mac: Apple silicon, macOS 26.5.2, Xcode 26.6, Claude Code 2.1.346 on a Claude plan, Codex 0.177.4 on a ChatGPT account. Raw outputs were kept in the git-ignored `build/phase0/`, because they name local paths and accounts, and were deleted with `build/` after the folder was renamed; this file is the record. The scripts that produced them were in `spike/`, deleted after phase 0; they are in the git history (last at 45a2fa7).
 
 The first runs used a different name for the MCP server. The accepted Claude Code flag set was run again afterwards with the server named `clickwing`, with the same result.
 

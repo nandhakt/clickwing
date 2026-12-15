@@ -1,0 +1,12 @@
+# CLICKWING_TEST_ONLY. A combo box takes the value headless, but the app's own action does not
+# fire: Size shows Large while "Chosen" stays at none (spec: Known limits).
+has = ['"value":"Large"', "Chosen: none"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "select"
+label = "Size"
+text = "Large"
+expect = "executed"
