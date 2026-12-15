@@ -239,9 +239,10 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
     let now = s.observe(APP, None).map_err(|r| r.status.as_str())?;
     seen.push_str(&now.tree.to_string());
     s.end_turn();
-    for secret in check("lacks") {
+    // The value itself is never printed: it stands for a secret.
+    for (i, secret) in check("lacks").enumerate() {
         if seen.contains(&secret) {
-            return Err(format!("{secret:?} was in a tree"));
+            return Err(format!("lacks[{i}] was in a tree"));
         }
     }
     Ok(())

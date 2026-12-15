@@ -93,7 +93,7 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | M4 Driver wrapper | Done. AT-06 passes on the build Mac |
 | M5 Policy gate | Done. All cases in `policy/cases.toml` pass |
 | M6 FixtureApp, hostile pages, integration runner | Done. `make test-integration` runs: 14 scenarios pass, AT-17 included |
-| M7 MCP bridge and authenticated socket | Done but for CodeQL. AT-14 passes on the build Mac. CodeQL waits on the maintainer (`DECISIONS.md`, D15) |
+| M7 MCP bridge and authenticated socket | Done. AT-14 passes on the build Mac. CodeQL default setup is on; Swift is not scanned until M12 (`DECISIONS.md`, D16) |
 | M9 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
