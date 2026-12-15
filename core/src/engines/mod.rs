@@ -39,4 +39,7 @@ pub struct TurnEnd {
     pub is_error: bool,
     /// The tools it called, in order.
     pub tools_used: Vec<String>,
+    /// The model that gave the answer, as its reply names it. The panel shows this one, not
+    /// the one asked for.
+    pub model: String,
 }

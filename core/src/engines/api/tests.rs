@@ -87,7 +87,9 @@ fn anthropic_turn_runs_tools_through_the_session_and_returns_the_answer() {
         ),
         (
             200,
-            json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": "Done."}]}),
+            json!({"model": "claude-other", "stop_reason": "end_turn",
+                "usage": {"input_tokens": 5, "cache_read_input_tokens": 100, "output_tokens": 7},
+                "content": [{"type": "text", "text": "Done."}]}),
         ),
     ]);
     let tools = Recorder::default();
@@ -97,6 +99,14 @@ fn anthropic_turn_runs_tools_through_the_session_and_returns_the_answer() {
         (end.answer.as_str(), end.tools_used),
         ("Done.", vec!["observe".to_string()])
     );
+    assert_eq!(end.model, "claude-other", "the model that answered");
+    let used = Usage {
+        input: 5,
+        cache_read: 100,
+        output: 7,
+        ..Usage::default()
+    };
+    assert_eq!(e.usage(), used);
     assert_eq!(
         *tools.0.lock().unwrap(),
         [("observe".into(), json!({"app": "Notes"}))]
@@ -106,10 +116,8 @@ fn anthropic_turn_runs_tools_through_the_session_and_returns_the_answer() {
     let (h, first) = &seen[0];
     assert_eq!(header(h, "x-api-key"), Some("test-key"));
     assert_eq!(header(h, "anthropic-version"), Some("2026-10-21"));
-    assert_eq!(
-        header(h, "anthropic-beta"),
-        Some("server-side-fallback-2026-07-01")
-    );
+    // No fallback to another model unless the maintainer decides so (D21).
+    assert!(header(h, "anthropic-beta").is_none() && first.get("fallbacks").is_none());
     assert_eq!(first["system"], PROMPT);
     let names: Vec<_> = first["tools"]
         .as_array()
@@ -277,4 +285,36 @@ fn at24_the_key_is_found_only_in_the_keychain() {
     keys::delete(&account).unwrap();
     assert!(found.is_empty(), "the key was in {found:?}");
     assert_eq!(status(&cfg), Status::NotSignedIn);
+}
+
+#[test]
+fn a_refusal_or_a_cut_off_reply_is_an_error_and_leaves_no_open_tool_call() {
+    let (url, seen) = server(vec![
+        (
+            200,
+            json!({"model": "m", "stop_reason": "refusal", "content": [],
+                "stop_details": {"type": "refusal", "category": null, "explanation": "not this"}}),
+        ),
+        (
+            200,
+            json!({"model": "m", "stop_reason": "max_tokens", "content": [
+                {"type": "tool_use", "id": "toolu_1", "name": "act", "input": {}}]}),
+        ),
+        (
+            200,
+            json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}]}),
+        ),
+    ]);
+    let tools = Recorder::default();
+    let mut e = engine(Api::Anthropic, url, tools.clone());
+    let why = |r: Result<TurnEnd, EngineError>| match r {
+        Err(EngineError::Failed(why)) => why,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(why(e.send_turn("a")), "m declined the request: not this");
+    assert_eq!(why(e.send_turn("b")), format!("m {CUT_OFF}"));
+    assert!(tools.0.lock().unwrap().is_empty());
+    e.send_turn("c").unwrap();
+    let last = &seen.lock().unwrap()[2].1["messages"];
+    assert_eq!(last.as_array().unwrap().len(), 1);
 }

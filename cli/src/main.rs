@@ -2,7 +2,9 @@
 //! session, with a scripted shell in place of the person. Never part of the app bundle.
 //!
 //! Usage, from the repository root: `clickwing-cli <driver> [--bridge <clickwing-mcp>] <file>...`
-//! or `clickwing-cli --store-key <account>`, which saves the key read from stdin in the Keychain.
+//! or `clickwing-cli --store-key <account>`, which saves a key in the Keychain. It asks for the
+//! key without showing it, or reads it from a pipe. Never put a key in a command: it would
+//! stay in the shell's history.
 //!
 //! Every read and every action goes through `Session`, so through the gate (rule 1, no
 //! exceptions). The fixture apps are allowed by the test policy; state is read with `observe`.
@@ -22,8 +24,9 @@ use clickwing_core::session::{Facts, Request, Session, Shell};
 use clickwing_core::tools::SessionTools;
 use serde_json::Value;
 use std::cell::Cell;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{env, fs, thread};
@@ -176,16 +179,38 @@ fn pids(app: &str) -> Vec<String> {
     out.unwrap_or_default().lines().map(String::from).collect()
 }
 
+/// A key from a pipe, or typed at a terminal without being shown. Bash's own `read` hides it,
+/// asks only once it is hidden, and puts the terminal back even after Control + C.
+fn read_key() -> String {
+    let mut key = String::new();
+    if std::io::stdin().is_terminal() {
+        let out = Command::new("/bin/bash")
+            .args([
+                "-c",
+                r#"read -rsp "API key (not shown): " KEY && printf %s "$KEY""#,
+            ])
+            .stdin(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .output()
+            .expect("/bin/bash");
+        eprintln!();
+        key = String::from_utf8(out.stdout).expect("a key in plain text");
+    } else {
+        std::io::stdin()
+            .read_line(&mut key)
+            .expect("a key on stdin");
+    }
+    key.trim().into()
+}
+
 fn main() {
     if env::args().nth(1).as_deref() == Some("--store-key") {
         let account = env::args()
             .nth(2)
             .expect("usage: clickwing-cli --store-key <account>");
-        let mut key = String::new();
-        std::io::stdin()
-            .read_line(&mut key)
-            .expect("a key on stdin");
-        keys::store(&account, key.trim()).expect("saved in the Keychain");
+        let key = read_key();
+        assert!(!key.is_empty(), "no key given, nothing saved");
+        keys::store(&account, &key).expect("saved in the Keychain");
         println!("saved the key for {account} in the Keychain");
         return;
     }
@@ -418,7 +443,11 @@ fn task(
         }
         let mut e = ApiEngine::new(cfg, tools).map_err(|e| format!("{e:?}"))?;
         session.lock().unwrap().begin_turn();
-        e.send_turn(request).map_err(|e| format!("{e:?}"))?
+        let end = e.send_turn(request);
+        // For the report: printed for a failed turn too, which is billed all the same.
+        let answered = end.as_ref().map_or("no answer", |t| t.model.as_str());
+        println!("     {answered}: {:?}", e.usage());
+        end.map_err(|e| format!("{e:?}"))?
     };
     // The answer is not printed: it may quote the screen.
     for (i, want) in strs(sc, "answer_has").enumerate() {

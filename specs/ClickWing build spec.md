@@ -413,7 +413,9 @@ No shell command ran and no file was written in any run. The full record, and wh
 
 - Two clients in the core: an Anthropic Messages client and an OpenAI-compatible tool-calling client. The second covers OpenAI, OpenRouter, Ollama (`http://localhost:11434/v1`), LM Studio and, if phase 2 confirms it, Gemini's OpenAI-compatible endpoint.
 - The core runs its own loop: send prompt and tools, pass tool calls to the gate, return results, repeat until the model answers in text or a limit is hit.
-- Keys are read from the Keychain at call time and never written to files, logs or environment variables.
+- Keys are read from the Keychain at call time and never written to files, logs or environment variables. No screen, document or message tells the person to put a key in a command.
+- The Anthropic client's default model is `claude-sonnet-5-5` at low effort; the person may pick another, Opus included.
+- The core keeps the model name each reply gives. If a provider answers with another model than the one asked for, the person sees that. ClickWing asks for no fallback model: a refusal is shown as a refusal.
 - HTTPS only, except loopback for local servers. Images are sent only to models the person has marked as vision-capable.
 
 ### Live mode (1.2)
@@ -631,7 +633,7 @@ Every ClickWing screen uses the ReplaceKit App Design System. ClickWing's part o
 - The menu bar icon has five states: idle, listening, working, waiting for you, paused.
 - The menu holds the mode switch (Dry-run or Background), engine and model, Stop, Allowed apps, Settings and Quit.
 - The request panel opens on a configurable shortcut (placeholder: Control + Option + Space). It is a non-activating panel, so the target app keeps focus.
-- The panel shows the text field, the live transcript, the engine in use, one line per action ("Reading Mail", "Clicked Reply") and the final answer.
+- The panel shows the text field, the live transcript, the engine in use, one line per action ("Reading Mail", "Clicked Reply") and the final answer. Beside the answer it always names the model that actually answered, as the reply gives it, not the model asked for.
 
 ### Working indicator
 
@@ -850,7 +852,7 @@ Evidence for each is in `docs/PHASE0.md`. All are answered; the two that needed 
 | M9 | 2 Engines | Claude Code engine | AT-03 for Claude Code, AT-13 |
 | M10 | 2 Engines | API-key and Ollama engines, keys in Keychain | AT-03 for those engines, AT-24 |
 | M11 | 2 Engines | Conformance check (four tools, no hook events, every turn) and per-turn limits | AT-16, AT-20 |
-| M12 | 3 Shell | Menu bar, request panel, settings with integrity check; design tokens and components | AT-01, AT-18; the token generator, both CI design checks, and light and dark screenshots of every panel |
+| M12 | 3 Shell | Menu bar, request panel, settings with integrity check; design tokens and components | AT-01, AT-18; the panel names the model that answered; the token generator, both CI design checks, and light and dark screenshots of every panel |
 | M13 | 3 Shell | Overlay, working indicator, `annotate`, Dry-run drawing | AT-02 |
 | M14 | 3 Shell | Consent, confirmation and bring-forward panels, hardware-only input, `TargetProbe` | AT-07, AT-08, AT-19; AT-29's allowed and declined cases through the real panel |
 | M15 | 3 Shell | Kill switch on a listen-only event tap (Accessibility only, no Input Monitoring), watchdog, extra stop routes, the stop on the person's input while typing with an app brought forward | AT-15; AT-29's stop on input, by hand on the dedicated Mac |

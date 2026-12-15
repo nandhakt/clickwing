@@ -131,6 +131,9 @@ impl ClaudeCode {
             }
             match msg["type"].as_str() {
                 Some("assistant") => {
+                    if let Some(model) = msg["message"]["model"].as_str() {
+                        end.model = model.into();
+                    }
                     let items = msg["message"]["content"].as_array().into_iter().flatten();
                     for item in items.filter(|i| i["type"] == "tool_use") {
                         end.tools_used

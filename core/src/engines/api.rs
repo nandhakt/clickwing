@@ -18,18 +18,10 @@ pub const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1";
 pub const OPENAI_URL: &str = "https://api.openai.com/v1";
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
 pub const OLLAMA_URL: &str = "http://localhost:11434/v1";
-/// The Anthropic engine's model until the person picks another.
-pub const ANTHROPIC_MODEL: &str = "claude-opus-5-5";
+/// The Anthropic engine's model until the person picks another: speed and cost (D21).
+pub const ANTHROPIC_MODEL: &str = "claude-sonnet-5-5";
 /// The Messages API version this client is written against: no sampling fields.
 const ANTHROPIC_VERSION: &str = "2026-10-21";
-/// Models that take server-side fallback after a refusal, in its "default" form.
-const FALLBACK_MODELS: [&str; 5] = [
-    "claude-fable-5-2",
-    "claude-fable-5-1",
-    "claude-opus-5-5",
-    "claude-opus-5",
-    "claude-sonnet-5-5",
-];
 // ponytail: a fixed bound on model calls in one turn; the per-turn limits are M11's.
 const MAX_ROUNDS: usize = 50;
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -80,6 +72,16 @@ pub fn status(cfg: &ApiConfig) -> Status {
     }
 }
 
+/// Tokens used, as the replies report them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Usage {
+    /// Input outside the cache.
+    pub input: u64,
+    pub cache_write: u64,
+    pub cache_read: u64,
+    pub output: u64,
+}
+
 pub struct ApiEngine<T: Tools> {
     cfg: ApiConfig,
     tools: T,
@@ -87,6 +89,7 @@ pub struct ApiEngine<T: Tools> {
     history: Vec<Value>,
     agent: ureq::Agent,
     stop: Arc<AtomicBool>,
+    usage: Usage,
 }
 
 impl<T: Tools> ApiEngine<T> {
@@ -102,6 +105,7 @@ impl<T: Tools> ApiEngine<T> {
             history: Vec::new(),
             agent: agent(),
             stop: Arc::new(AtomicBool::new(false)),
+            usage: Usage::default(),
         })
     }
 
@@ -109,6 +113,11 @@ impl<T: Tools> ApiEngine<T> {
     /// the session's abort flag first, so tool calls already sent are refused.
     pub fn stop_flag(&self) -> Arc<AtomicBool> {
         self.stop.clone()
+    }
+
+    /// Tokens used since the engine was made, failed turns included.
+    pub fn usage(&self) -> Usage {
+        self.usage
     }
 
     fn turn(&mut self, end: &mut TurnEnd) -> Result<(), EngineError> {
@@ -119,12 +128,14 @@ impl<T: Tools> ApiEngine<T> {
                 return Ok(());
             }
             let reply = self.post()?;
-            let (text, calls, refused) = match self.cfg.api {
+            self.count(&reply["usage"]);
+            end.model = reply["model"].as_str().unwrap_or(&self.cfg.model).into();
+            let (text, calls, cut) = match self.cfg.api {
                 Api::Anthropic => read_anthropic(&reply),
                 Api::OpenAi => read_openai(&reply),
             };
-            if refused {
-                return Err(EngineError::Failed("the model declined the request".into()));
+            if let Some(why) = cut {
+                return Err(EngineError::Failed(format!("{} {why}", end.model)));
             }
             self.history.push(match self.cfg.api {
                 // Sent back unchanged: thinking blocks must round-trip as they came.
@@ -159,6 +170,26 @@ impl<T: Tools> ApiEngine<T> {
         Err(EngineError::Failed("the model did not finish".into()))
     }
 
+    fn count(&mut self, u: &Value) {
+        let n = |v: &Value| v.as_u64().unwrap_or(0);
+        let used = &mut self.usage;
+        match self.cfg.api {
+            Api::Anthropic => {
+                used.input += n(&u["input_tokens"]);
+                used.cache_write += n(&u["cache_creation_input_tokens"]);
+                used.cache_read += n(&u["cache_read_input_tokens"]);
+                used.output += n(&u["output_tokens"]);
+            }
+            // Here the prompt count includes what came from the cache.
+            Api::OpenAi => {
+                let cached = n(&u["prompt_tokens_details"]["cached_tokens"]);
+                used.input += n(&u["prompt_tokens"]).saturating_sub(cached);
+                used.cache_read += cached;
+                used.output += n(&u["completion_tokens"]);
+            }
+        }
+    }
+
     /// One model call. The key is read now and dropped with the request.
     fn post(&self) -> Result<Value, EngineError> {
         let key = match &self.cfg.key {
@@ -179,7 +210,7 @@ impl<T: Tools> ApiEngine<T> {
                     "description": t["description"], "input_schema": t["inputSchema"]})
                     })
                     .collect();
-                let mut body = json!({
+                let body = json!({
                     "model": self.cfg.model,
                     "max_tokens": 16000,
                     "system": PROMPT,
@@ -188,9 +219,6 @@ impl<T: Tools> ApiEngine<T> {
                     "output_config": {"effort": "low"},
                     "cache_control": {"type": "ephemeral"},
                 });
-                if FALLBACK_MODELS.contains(&self.cfg.model.as_str()) {
-                    body["fallbacks"] = "default".into();
-                }
                 ("messages", body)
             }
             Api::OpenAi => {
@@ -220,9 +248,6 @@ impl<T: Tools> ApiEngine<T> {
         };
         if self.cfg.api == Api::Anthropic {
             req = req.header("anthropic-version", ANTHROPIC_VERSION);
-            if body.get("fallbacks").is_some() {
-                req = req.header("anthropic-beta", "server-side-fallback-2026-07-01");
-            }
         }
         let failed =
             |e: ureq::Error| EngineError::Failed(format!("could not reach the model: {e}"));
@@ -265,8 +290,11 @@ impl<T: Tools> Engine for ApiEngine<T> {
     fn stop(&mut self) {}
 }
 
-/// Text, tool calls (id, name, arguments) and whether the model refused.
-type Reply = (String, Vec<(String, String, Option<Value>)>, bool);
+/// Text, tool calls (id, name, arguments), and why the reply is no answer: the model declined,
+/// or was cut off, perhaps inside a tool call.
+type Reply = (String, Vec<(String, String, Option<Value>)>, Option<String>);
+
+const CUT_OFF: &str = "was cut off before it finished";
 
 fn read_anthropic(reply: &Value) -> Reply {
     let blocks = reply["content"].as_array().into_iter().flatten();
@@ -282,10 +310,18 @@ fn read_anthropic(reply: &Value) -> Reply {
             _ => {}
         }
     }
-    if reply["stop_reason"] != "tool_use" {
-        calls.clear();
-    }
-    (text, calls, reply["stop_reason"] == "refusal")
+    let cut = match reply["stop_reason"].as_str() {
+        Some("end_turn" | "tool_use" | "stop_sequence") => None,
+        // The explanation is for the person; its wording is not stable enough to act on.
+        Some("refusal") => Some(format!(
+            "declined the request: {}",
+            reply["stop_details"]["explanation"]
+                .as_str()
+                .unwrap_or("no reason given")
+        )),
+        _ => Some(CUT_OFF.into()),
+    };
+    (text, calls, cut)
 }
 
 fn read_openai(reply: &Value) -> Reply {
@@ -302,11 +338,13 @@ fn read_openai(reply: &Value) -> Reply {
         })
         .collect();
     let text = message["content"].as_str().unwrap_or("").to_string();
-    (
-        text,
-        calls,
-        reply["choices"][0]["finish_reason"] == "content_filter",
-    )
+    let cut = match reply["choices"][0]["finish_reason"].as_str() {
+        Some("content_filter") => Some("declined the request".into()),
+        Some("length") => Some(CUT_OFF.into()),
+        _ if message.is_null() => Some("sent no answer".into()),
+        _ => None,
+    };
+    (text, calls, cut)
 }
 
 /// HTTPS anywhere; plain HTTP only to this Mac.
