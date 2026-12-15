@@ -4,6 +4,7 @@
 //! confirmation are asked through the shell; the driver wrapper then re-reads the target
 //! (gate step 5) and runs it. Nothing else in the crate can reach the driver.
 
+use crate::annotate::Overlay;
 use crate::driver::{Driver, DriverError, Step};
 pub use crate::driver::{Facts, Snapshot};
 use crate::policy::{Action, Decision, Op, Refusal, Settings, Target, Turn, classify};
@@ -38,6 +39,8 @@ pub trait Shell {
     /// Bring the app to the front and raise the window holding this element. Never the
     /// driver: the shell activates. False if it could not.
     fn bring_forward(&mut self, app: &str, facts: &Facts) -> bool;
+    /// `ask_user`: the question and up to 4 choices. None when dismissed.
+    fn ask(&mut self, question: &str, choices: &[String]) -> Option<String>;
 }
 
 /// One step as the tool contract's `act` gives it, already validated against the schema.
@@ -107,6 +110,7 @@ pub struct Session<S: Shell> {
     recent: VecDeque<Instant>,
     last_input: Instant,
     denials: u32,
+    overlay: Overlay,
 }
 
 impl<S: Shell> Session<S> {
@@ -129,6 +133,7 @@ impl<S: Shell> Session<S> {
             recent: VecDeque::new(),
             last_input: Instant::now(),
             denials: 0,
+            overlay: Overlay::default(),
         })
     }
 
@@ -144,6 +149,25 @@ impl<S: Shell> Session<S> {
     /// No screen content stays on disk after a turn (rule 3).
     pub fn end_turn(&mut self) {
         let _ = self.driver.wipe();
+        self.overlay.end_turn();
+    }
+
+    /// `ask_user`. The person's answer is input from them, so the turn clock starts again.
+    pub fn ask(&mut self, question: &str, choices: &[String]) -> Option<String> {
+        let answer = self.shell.ask(question, choices);
+        self.last_input = Instant::now();
+        answer
+    }
+
+    /// `annotate`, by shape kind: false means `invalid` and nothing is drawn. Drawing is the
+    /// shell's (M13); a shape's ref must come from its app's newest tree.
+    pub fn annotate(&mut self, kinds: &[&str], refs: &[&str]) -> bool {
+        refs.iter().all(|r| self.driver.facts(r).is_some()) && self.overlay.add(kinds)
+    }
+
+    /// The name of the frontmost app, for `observe` without an app.
+    pub fn frontmost_app(&self) -> Option<String> {
+        self.driver.app_name(&self.shell.frontmost()?)
     }
 
     pub fn abort(&mut self) {

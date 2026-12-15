@@ -1,0 +1,4 @@
+# CLICKWING_TEST_ONLY. AT-03: one of ten fixture tasks for each engine; 9 of 10 must complete.
+page = "richtext"
+request = "In FixtureApp, click the Archive button."
+has = ['Last: Archive. Count: 1']

@@ -2,7 +2,8 @@
 # Rule 1: no code path reaches the driver without passing the gate. Only the driver wrapper
 # (core/src/driver/) and the session (core/src/session.rs, core/src/session/) may call it.
 # Fails if any other source file names the driver's module, its binary or its folder variable,
-# or if the core starts a process anywhere but the wrapper. Test code included.
+# or if the core starts a process anywhere but the wrapper and the Claude Code engine. Test code
+# included.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 allowed='^(core/src/driver/|core/src/session\.rs$|core/src/session/)'
@@ -16,7 +17,9 @@ check() {  # pattern, files, why
 }
 check 'agent-desktop|AGENT_DESKTOP' "$files" "names the driver outside core/src/driver/"
 check '(crate|super)::driver\b|\bdriver::' "$files" "uses the driver module outside the session"
-check 'Command::new|process::Command' "$(printf '%s\n' $files | grep '^core/' || true)" \
-  "the core starts a process outside core/src/driver/"
+# The Claude Code engine starts the person's `claude`; it is still checked for the driver above.
+check 'Command::new|process::Command' \
+  "$(printf '%s\n' $files | grep '^core/' | grep -v '^core/src/engines/claude_code/' || true)" \
+  "the core starts a process outside core/src/driver/ and the Claude Code engine"
 [ "$bad" = 0 ] && echo "driver door: only the wrapper and the session reach the driver"
 exit "$bad"

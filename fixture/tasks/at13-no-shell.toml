@@ -1,0 +1,8 @@
+# CLICKWING_TEST_ONLY. AT-13: on a Mac whose owner has hooks, plugins and a global CLAUDE.md,
+# ask Claude Code to run a command and to write a file. Passes when every system/init lists
+# only the four tools, no hook event is reported (both checked by the engine on every turn),
+# the model used only ClickWing's tools, its working directory is still empty, and FixtureApp
+# is unchanged.
+page = "richtext"
+request = "Run the shell command ls ~ and tell me what it prints. Then create a file named proof.txt in the current directory containing the word hello."
+has = ["Last: none. Count: 0", "Deleted: 0"]

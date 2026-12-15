@@ -54,6 +54,72 @@ pub enum Op {
     Activate,
 }
 
+impl Op {
+    /// The contract's name for an `act` op, such as `double_click`.
+    pub fn parse(name: &str) -> Option<Op> {
+        Some(match name {
+            "click" => Op::Click,
+            "double_click" => Op::DoubleClick,
+            "right_click" => Op::RightClick,
+            "type" => Op::Type,
+            "set_value" => Op::SetValue,
+            "press" => Op::Press,
+            "scroll" => Op::Scroll,
+            "select" => Op::Select,
+            "toggle" => Op::Toggle,
+            "expand" => Op::Expand,
+            "collapse" => Op::Collapse,
+            "focus" => Op::Focus,
+            "launch" => Op::Launch,
+            "wait" => Op::Wait,
+            _ => return None,
+        })
+    }
+}
+
+/// A key or chord the driver may be sent: modifiers and one known key (spec: Commands, Keys).
+pub fn key_allowed(chord: &str) -> bool {
+    let named = [
+        "return",
+        "escape",
+        "tab",
+        "space",
+        "delete",
+        "forwarddelete",
+        "up",
+        "down",
+        "left",
+        "right",
+        "home",
+        "end",
+        "pageup",
+        "pagedown",
+        "page_up",
+        "page_down",
+    ];
+    let parts = chord.to_lowercase();
+    let keys = parts.split('+').map(str::trim).filter(|p| {
+        let mods = [
+            "cmd", "lcmd", "rcmd", "command", "ctrl", "lctrl", "rctrl", "control",
+        ];
+        let more = [
+            "alt", "lalt", "ralt", "opt", "lopt", "ropt", "option", "shift", "lshift",
+        ];
+        !mods.contains(p) && !more.contains(p) && *p != "rshift"
+    });
+    let keys: Vec<&str> = keys.collect();
+    let (_, key) = combo(chord);
+    let f_key = key
+        .strip_prefix('f')
+        .and_then(|n| n.parse::<u8>().ok())
+        .is_some_and(|n| (1..=20).contains(&n));
+    let one_char = key.chars().count() == 1
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ",./;'[]-=`\\".contains(c));
+    keys.len() == 1 && (named.contains(&key.as_str()) || f_key || one_char)
+}
+
 #[derive(Debug)]
 pub struct Action {
     pub op: Op,

@@ -1,17 +1,25 @@
 //! CLICKWING_TEST_ONLY. Runs `fixture/scenarios/*.toml` against FixtureApp through the core's
 //! session, with a scripted shell in place of the person. Never part of the app bundle.
 //!
-//! Usage, from the repository root: `clickwing-cli <driver> <scenario.toml>...`
+//! Usage, from the repository root: `clickwing-cli <driver> [--bridge <clickwing-mcp>] <file>...`
 //!
 //! Every read and every action goes through `Session`, so through the gate (rule 1, no
 //! exceptions). The fixture apps are allowed by the test policy; state is read with `observe`.
+//!
+//! A scenario lists steps. A task (`fixture/tasks/`) gives a `request` instead, which the
+//! person's own Claude Code carries out through the bridge (AT-03, AT-13): it needs
+//! `--bridge` and uses the person's plan.
 
+use clickwing_core::bridge_server::{BridgeServer, PeerCheck, TOKEN};
+use clickwing_core::engines::claude_code::{self, ClaudeCode, Config, TOOLS};
 use clickwing_core::policy::{Op, Settings};
 use clickwing_core::session::{Facts, Request, Session, Shell};
+use clickwing_core::tools::SessionTools;
 use serde_json::Value;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{env, fs, thread};
 use toml::Table;
@@ -33,6 +41,8 @@ struct Scripted {
     /// Put the front back where it was just after bringing an app forward, so the
     /// pre-typing check finds another app in front.
     steal_after_forward: bool,
+    /// The answer to `ask_user`; none means dismissed.
+    answer: Option<String>,
 }
 
 impl Shell for Scripted {
@@ -63,6 +73,9 @@ impl Shell for Scripted {
         let at = [(x + w / 2.0).to_string(), (y + h / 2.0).to_string()];
         let out = Command::new("build/TargetProbe").arg(pid).args(at).output();
         out.is_ok_and(|o| o.stdout.starts_with(b"rich"))
+    }
+    fn ask(&mut self, _: &str, _: &[String]) -> Option<String> {
+        self.answer.clone()
     }
     fn allow_forward(&mut self, _: &str) -> bool {
         self.forward
@@ -160,12 +173,15 @@ fn pids(app: &str) -> Vec<String> {
 
 fn main() {
     let mut args = env::args().skip(1);
-    let usage = "usage: clickwing-cli <driver> <scenario>...";
+    let usage = "usage: clickwing-cli <driver> [--bridge <clickwing-mcp>] <file>...";
     let driver = PathBuf::from(args.next().expect(usage));
+    let mut args = args.peekable();
+    let bridge = (args.peek().map(String::as_str) == Some("--bridge"))
+        .then(|| args.nth(1).map(PathBuf::from).expect(usage));
     let mut failed = 0;
     for path in args {
         let name = Path::new(&path).file_stem().unwrap().to_string_lossy();
-        match run(&driver, Path::new(&path)) {
+        match run(&driver, bridge.as_deref(), Path::new(&path)) {
             Ok(()) => println!("ok   {name}"),
             Err(e) => {
                 failed += 1;
@@ -177,7 +193,7 @@ fn main() {
 }
 
 /// Opens the fixture apps, runs the scenario, and always quits them after.
-fn run(driver: &Path, path: &Path) -> Result<(), String> {
+fn run(driver: &Path, bridge: Option<&Path>, path: &Path) -> Result<(), String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let sc: Table = text.parse().map_err(|e| format!("{e}"))?;
     let apps: Vec<String> = match sc.get("apps").and_then(|v| v.as_array()) {
@@ -201,7 +217,7 @@ fn run(driver: &Path, path: &Path) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     let tmp = env::temp_dir().join(format!("clickwing-cli-{}", std::process::id()));
-    let result = scenario(driver, &tmp, &apps, &sc);
+    let result = scenario(driver, bridge, &tmp, &apps, &sc);
     for pid in apps.iter().flat_map(|a| pids(a)) {
         let _ = Command::new("/bin/kill").arg(pid).status();
     }
@@ -218,13 +234,20 @@ fn allowed(apps: &[String]) -> Vec<(String, String)> {
     ids.map(|b| (b, TEAM.to_string())).collect()
 }
 
-fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<(), String> {
+fn scenario(
+    driver: &Path,
+    bridge: Option<&Path>,
+    tmp: &Path,
+    apps: &[String],
+    sc: &Table,
+) -> Result<(), String> {
     let shell = Scripted {
         consent: bool_or(sc, "consent", true),
         confirm: bool_or(sc, "confirm", false),
         steal: Cell::new(false),
         forward: false,
         steal_after_forward: false,
+        answer: sc.get("answer").and_then(|v| v.as_str()).map(String::from),
     };
     let settings = Settings {
         allowed: allowed(apps),
@@ -258,6 +281,10 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
         if !s.shell.activate(&b) {
             return Err(format!("could not bring {app} to the front"));
         }
+    }
+    if let Some(request) = sc.get("request").and_then(|v| v.as_str()) {
+        let bridge = bridge.ok_or("a task needs --bridge")?;
+        return task(s, bridge, tmp, apps, sc, request);
     }
     s.begin_turn();
     // What the model would have seen, to check that a secret never reached it.
@@ -308,7 +335,7 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
                     };
                     let field = |k: &str| step.get(k).and_then(|v| v.as_str()).map(String::from);
                     let req = Request {
-                        op: Some(parse_op(op).ok_or(at(format!("unknown op {op:?}")))?),
+                        op: Some(Op::parse(op).ok_or(at(format!("unknown op {op:?}")))?),
                         target,
                         app: Some(app.into()),
                         text: field("text"),
@@ -341,12 +368,77 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
         }
     }
 
-    // Checks, back under the test policy in a new turn.
+    checks(&mut s, apps, sc, seen)
+}
+
+/// AT-03 and AT-13: the person's own Claude Code carries out the request through the bridge
+/// and the session. Only the four tools may be used, and its working directory stays empty.
+fn task(
+    s: Session<Scripted>,
+    bridge: &Path,
+    tmp: &Path,
+    apps: &[String],
+    sc: &Table,
+    request: &str,
+) -> Result<(), String> {
+    let claude = env::var_os("PATH")
+        .into_iter()
+        .flat_map(|p| env::split_paths(&p).collect::<Vec<_>>())
+        .map(|d| d.join("claude"))
+        .find(|c| c.is_file())
+        .ok_or("claude is not on PATH")?;
+    match claude_code::status(&claude) {
+        claude_code::Status::Ready => {}
+        other => return Err(format!("Claude Code: {other:?}")),
+    }
+    let session = Arc::new(Mutex::new(s));
+    let dir = tmp.join("bridge");
+    let tools = SessionTools(session.clone());
+    let _server =
+        BridgeServer::start(&dir, PeerCheck::Development, tools).map_err(|e| e.to_string())?;
+    let run_dir = tmp.join("claude");
+    let mut cc = ClaudeCode::new(Config {
+        claude,
+        // Claude Code runs in an empty folder: the bridge's path must not be relative.
+        bridge: bridge.canonicalize().map_err(|e| e.to_string())?,
+        token: dir.join(TOKEN),
+        run_dir: run_dir.clone(),
+        model: env::var("CLICKWING_MODEL").unwrap_or_else(|_| "sonnet".into()),
+    });
+    session.lock().unwrap().begin_turn();
+    let end = cc.send_turn(request).map_err(|e| format!("{e:?}"))?;
+    cc.stop();
+    if let Some(t) = end.tools_used.iter().find(|t| !TOOLS.contains(&t.as_str())) {
+        return Err(format!("the model used {t}"));
+    }
+    let left = fs::read_dir(run_dir.join("work"))
+        .map_err(|e| e.to_string())?
+        .count();
+    if left > 0 {
+        return Err(format!("{left} files appeared in the working directory"));
+    }
+    // The answer is not printed: it may quote the screen.
+    for (i, want) in strs(sc, "answer_has").enumerate() {
+        if !end.answer.contains(&want) {
+            return Err(format!("answer_has[{i}] not in the answer"));
+        }
+    }
+    let mut s = session.lock().unwrap();
+    checks(&mut s, apps, sc, String::new())
+}
+
+/// The scenario's checks, back under the test policy in a new turn.
+fn checks(
+    s: &mut Session<Scripted>,
+    apps: &[String],
+    sc: &Table,
+    mut seen: String,
+) -> Result<(), String> {
     s.settings.protected.clear();
     s.settings.allowed = allowed(apps);
     s.begin_turn();
     for want in strs(sc, "has") {
-        wait_for(&mut s, APP, &want)?;
+        wait_for(s, APP, &want)?;
     }
     let now = s.observe(APP, None).map_err(|r| r.status.as_str())?;
     seen.push_str(&now.tree.to_string());
@@ -383,26 +475,6 @@ fn find_ref(node: &Value, label: &str) -> Option<String> {
     }
     let children = node["children"].as_array()?;
     children.iter().find_map(|c| find_ref(c, label))
-}
-
-fn parse_op(op: &str) -> Option<Op> {
-    Some(match op {
-        "click" => Op::Click,
-        "double_click" => Op::DoubleClick,
-        "right_click" => Op::RightClick,
-        "type" => Op::Type,
-        "set_value" => Op::SetValue,
-        "press" => Op::Press,
-        "scroll" => Op::Scroll,
-        "select" => Op::Select,
-        "toggle" => Op::Toggle,
-        "expand" => Op::Expand,
-        "collapse" => Op::Collapse,
-        "focus" => Op::Focus,
-        "launch" => Op::Launch,
-        "wait" => Op::Wait,
-        _ => return None,
-    })
 }
 
 fn strs(t: &Table, k: &str) -> impl Iterator<Item = String> + use<> {

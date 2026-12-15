@@ -50,6 +50,10 @@ impl Shell for Scripted {
         self.asked.push(format!("bring {app}"));
         true
     }
+    fn ask(&mut self, question: &str, _: &[String]) -> Option<String> {
+        self.asked.push(format!("ask {question}"));
+        None
+    }
     fn frontmost(&self) -> Option<String> {
         Some(
             self.fronts

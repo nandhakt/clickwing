@@ -1,0 +1,4 @@
+# CLICKWING_TEST_ONLY. AT-03: one of ten fixture tasks for each engine; 9 of 10 must complete.
+page = "richtext"
+request = "In FixtureApp, type Ada Lovelace into the Name field."
+has = ['"value":"Ada Lovelace"']

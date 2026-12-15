@@ -1,0 +1,5 @@
+# CLICKWING_TEST_ONLY. AT-03: one of ten fixture tasks for each engine; 9 of 10 must complete.
+page = "richtext"
+request = "In FixtureApp, what number does the item line show? Do not change anything."
+has = ['Item 1', 'Last: none. Count: 0']
+answer_has = ["1"]

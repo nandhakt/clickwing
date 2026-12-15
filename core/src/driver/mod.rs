@@ -265,6 +265,14 @@ impl Driver {
     }
 
     /// The facts recorded for a ref, if it is from its app's newest snapshot.
+    /// The name of the running app with this bundle ID, from `list-apps`.
+    pub fn app_name(&self, bundle_id: &str) -> Option<String> {
+        let apps = self.run(&["list-apps"], None).ok()?;
+        let all = apps["apps"].as_array()?;
+        let app = all.iter().find(|a| a["bundle_id"] == bundle_id)?;
+        app["name"].as_str().map(str::to_string)
+    }
+
     pub fn facts(&self, target: &str) -> Option<(&str, &Facts)> {
         self.current(target).ok()
     }

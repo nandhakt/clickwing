@@ -11,3 +11,7 @@ pub mod session;
 pub mod bridge_server;
 // The limits on annotate: shapes per call and on screen.
 pub mod annotate;
+// The engines: the person's own Claude Code, boxed to the four tools.
+pub mod engines;
+// The four tools as the model calls them: validated against the schema, then run by the session.
+pub mod tools;

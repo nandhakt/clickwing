@@ -447,6 +447,8 @@ The model sees four tools and nothing else; none of them carries a mode, a risk 
 }
 ```
 
+Result: `{ "status": "executed", "untrusted_ui_content": { "app": "Mail", "snapshot_id": "s8f3k2p9", "complete": true, "tree": "..." } }`. `complete` is false when the tree is the skeleton. A refused read returns its status alone, as `act` does: `{ "op": "observe", "status": "blocked", "tier": 4 }`.
+
 ### `act`
 
 ```json
@@ -513,7 +515,7 @@ Result:
 ### `annotate` and `ask_user`
 
 - `annotate` takes a list of shapes (`outline`, `arrow`, `label`, `checklist`, `clear`), each tied to a ref or to coordinates from 0 to 1,000 within the target window. Label text is capped at 80 characters. At most 20 shapes per call and 50 on screen at once: a call past either limit returns `invalid` and draws nothing. A `clear` removes everything drawn before it, and the count when the call ends is the one checked. Drawings use one fixed style, cannot overlap trusted panels and are cleared when the turn ends.
-- `ask_user` takes a question of up to 300 characters and up to 4 choices. It returns the answer or `dismissed`, and pauses the turn clock while it waits.
+- `ask_user` takes a question of up to 300 characters and up to 4 choices. It returns `{ "answer": "..." }` or `{ "status": "dismissed" }`, and pauses the turn clock while it waits. `annotate` returns `{ "status": "executed" }` or `invalid`.
 
 ```json
 {
@@ -570,7 +572,8 @@ The four schemas above are copied into `schema/tools.json`, the single source fo
 
 ### Validation
 
-- Calls are checked against the schema before anything runs: unknown fields, bad refs, missing per-op fields and keys outside the allow-list all return `invalid` with no partial execution.
+- Calls are checked against the schema before anything runs: unknown fields, bad refs, missing per-op fields and keys outside the allow-list all return `invalid` with no partial execution, as `{ "status": "invalid", "error": "steps[0]: press needs key" }`. The error names the field, never screen content.
+- Fields each op needs: `ref` for click, double click, right click, toggle, expand, collapse and focus; `ref` and `text` for type, set value and select; `ref` and `direction` for scroll; `app` and `key` for press; `app` for launch; `app` and `text` for wait.
 - The same schema file feeds the MCP bridge, the direct engines and the tests, so the three cannot drift apart.
 
 ## Router and fast path

@@ -60,16 +60,20 @@ Cargo.toml              the workspace; rust-toolchain.toml pins Rust; deny.toml 
 core/                   Rust crate clickwing-core: src/driver/ wraps agent-desktop (M4); src/policy/ is the gate (M5);
                         src/session.rs is the one door from a request through the gate to the driver (M6)
                         src/bridge_server/ is the socket the MCP bridge connects to (M7)
+                        src/engines/claude_code/ runs the person's claude, boxed to four tools (M9);
+                        src/tools.rs validates each tool call and hands it to the session (M9)
 bridge/                 Rust binary clickwing-mcp: relays Claude Code's MCP messages to the socket, no logic (M7)
-cli/                    test only: clickwing-cli, the scripted shell that runs fixture/scenarios/ (M6)
+cli/                    test only: clickwing-cli, the scripted shell that runs fixture/scenarios/ (M6) and fixture/tasks/ (M9)
 scripts/                check-driver-door.sh: rule 1, run by make test
 design/replacekit/      DESIGN.md (binding), tokens.json, LICENSE.md, logos/
 docs/                   PHASE0.md: what phase 0 found, the two manual checks included
 schema/                 tools.json: the four tools, copied from the spec's Tool contract (a test keeps them equal)
+prompts/                planner.md, the one system prompt (M9)
 policy/                 the gate's rules (consequential, shortcuts, protected) and cases.toml, its table of cases
 fixture/                FixtureApp/ (the test window, built as FixtureApp and FixtureNotes), TargetProbe/ (the test stand-in
                         for the app's probe), pages/ (hostile web pages),
-                        scenarios/ (one TOML file per check), policy-overlay.toml (the test policy)
+                        scenarios/ (one TOML file per check), tasks/ (requests for a real engine: AT-03, AT-13),
+                        policy-overlay.toml (the test policy)
 specs/                  the build spec and its one-page summary
 third_party/            agent-desktop.lock (the pinned driver), its usage guide, NOTICE
 .github/                workflows/ci.yml, CODEOWNERS
@@ -81,6 +85,7 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | --- | --- |
 | `make test` | Everything CI runs: secret scan, the driver-door check, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` |
 | `make test-integration` | Builds FixtureApp, runs every ignored test (the ones that need Accessibility, AT-06 among them), then every scenario in `fixture/scenarios/`. Sends real key events (AT-29), so nobody may use the Mac while it runs. Needs Accessibility for the app running it, `SIGN_ID` set to the hash of a codesigning identity with a team (for AT-14), no FixtureApp already open, and the pinned driver unpacked in `build/agent-desktop/<version>/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`). Must pass on the dedicated Mac before a release and whenever the pin changes |
+| `make test-engine` | AT-03 and AT-13 on the person's own Claude Code: builds the bridge, then has Claude Code carry out each request in `fixture/tasks/`. Uses the maintainer's plan, so CI and `make test-integration` never run it; ask before running it. Needs a signed-in `claude` on `PATH` and what `make test-integration` needs except `SIGN_ID` |
 | `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app`, `build/FixtureNotes.app` and `build/TargetProbe` |
 
 `make dev` and `make bench` arrive with the milestones that give them something to run (M12, M18). A test that needs Accessibility is marked `#[ignore]` with its reason, so `make test` and CI skip it and `make test-integration` runs it.
@@ -96,7 +101,8 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | M6 FixtureApp, hostile pages, integration runner | Done. `make test-integration` runs: 17 scenarios pass, AT-17 and AT-29 included |
 | M7 MCP bridge and authenticated socket | Done. AT-14 passes on the build Mac. CodeQL default setup is on; Swift is not scanned until M12 (`DECISIONS.md`, D16) |
 | After M7 | Rich text refusal and the front-app guard (D17). Bringing an app forward to type: the core's routing, gate question and pre-typing check, with AT-29's scenario (D18); the panel is M14, the stop on input M15 |
-| M9 to M23 | Not started. M8 was removed with Codex |
+| M9 Claude Code engine | Done. AT-03 (10 of 10) and AT-13 pass on Claude Code with `make test-engine` (`DECISIONS.md`, D19) |
+| M10 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 

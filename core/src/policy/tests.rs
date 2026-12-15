@@ -202,3 +202,32 @@ fn a_chord_folds_aliases_sides_and_order() {
     assert_eq!(combo("backspace").1, "delete");
     assert!(is_navigation(&combo("shift+tab")) && !is_navigation(&combo("cmd+tab")));
 }
+
+#[test]
+fn keys_outside_the_allow_list_are_refused() {
+    for ok in [
+        "Enter",
+        "cmd+s",
+        "shift+tab",
+        "F5",
+        "cmd+shift+]",
+        "a",
+        "pagedown",
+        "esc",
+    ] {
+        assert!(key_allowed(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        "cmd",
+        "cmd+shift",
+        "a+b",
+        "f21",
+        "hyper+x",
+        "cmd+é",
+        "return; rm",
+        "power",
+    ] {
+        assert!(!key_allowed(bad), "{bad}");
+    }
+}
