@@ -244,3 +244,20 @@ The maintainer replaced D18's app list (Safari, Chrome) with one rule. The spec'
   - A full context ends the conversation and says so. Kept, it would fail every later turn.
   - OpenRouter compresses prompts by default for models with 8,192 tokens or less; ClickWing turns that off.
   - A request to a local server may take 300 seconds, not 120.
+- **Local models are Experimental in 1.0. Decided by the maintainer on 2026-12-16.** Ollama and LM Studio are labelled Experimental in Settings and off by default, with a one-line note that results depend on the model and the Mac (M12 builds the setting). AT-03's bar of 9 of 10 applies to the Claude Code and Anthropic engines; on a local model AT-03 is run and reported, not required. A 9B model at 32K context needs a Mac with more than 16 GB of memory. The reason is the result below.
+- **AT-03 on Ollama, 2026-12-16: not passed.** `mimo-v2.6:9b-q4_K_M` from Ollama's own library (6.6 GB), Ollama 0.40.21, an Apple M4 with 16 GB, `OLLAMA_CONTEXT_LENGTH` not set. The maintainer stopped the run after 7 tasks because the Mac was swapping. Tasks 4 and 7 passed (55 and 104 seconds). Tasks 1, 2, 5 and 6 failed, in 6 to 10 minutes each. Task 3 does not count: the recorder then in use held task 2's abandoned request open, which blocked it. Tasks 8 to 10 and AT-13 were not completed.
+  - The context fix held. Every request carried 32,768, and Ollama's log shows the model loaded with it. Two tasks outgrew it (33,171 and 33,932 tokens): the server refused the request and the turn ended with the reason.
+  - Why it failed: the model was given the whole schema (checked in the prompt Ollama renders) but kept putting an op's fields beside `steps` instead of inside it, or invented names such as `action` and `verb`. By the time a call was right, the 120 seconds were often over, and it then went on calling after `limit`. M11 ends the turn there.
+  - Memory: the model's process peaked at 9.8 GB, with 11% of memory free and 8 GB of swap in use.
+  - Thinking was on, the model's default, and it made the run slow: single replies took up to 107 seconds, and one passed the 300-second timeout.
+  - The same three tasks with thinking turned off in the recorder, same model and context:
+
+    | Task | Thinking on | Thinking off |
+    | --- | --- | --- |
+    | 1 Save | Failed, 604 s | Failed, 138 s (48 malformed calls) |
+    | 2 Name | Failed, 576 s | Passed, 132 s |
+    | 5 Fruit | Failed, 363 s | Passed, 66 s |
+
+    One run each, so this shows speed, not a pass rate. ClickWing does not send `think`; whether to turn it off for local models is open.
+- **A malformed call is told what was wrong and where,** for every engine, since all of them go through `tools::validate`: `act: "ref" must be inside each step, as in {"steps": [{"ref": ...}]}`, or the list of fields that exist. Before, it said only `unknown field "ref"`. Written after the runs above, which had the old messages. The tasks and the prompt are unchanged.
+- **`fixture/ollama-recorder.py`** measures a local run: it sits between ClickWing and Ollama and logs counts, times, tool names and statuses, never text. It hangs up on Ollama when ClickWing hangs up; its self-test, part of `make test`, fails without that. Checked on Ollama: after a request abandoned at 8 seconds, the next one was answered in 0.2 seconds.

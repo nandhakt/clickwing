@@ -147,3 +147,81 @@ fn an_act_result_says_where_the_batch_stopped() {
     };
     assert!(act_json(&steps, &done).get("stopped_at").is_none());
 }
+
+#[test]
+fn a_bad_call_is_told_what_was_wrong_and_where() {
+    let r = "@s1:e4";
+    let key =
+        "act.steps[0].key: not an allowed key; use one key or chord, for example Enter or cmd+s";
+    for (name, args, says) in [
+        (
+            "act",
+            json!({"ref": r}),
+            r#"act: "ref" must be inside each step, as in {"steps": [{"ref": ...}]}"#,
+        ),
+        (
+            "act",
+            json!({"app": "A", "op": "click", "ref": r}),
+            r#"act: "app", "op", "ref" must be inside each step, as in {"steps": [{"app": ...}]}"#,
+        ),
+        (
+            "act",
+            json!({"steps": [{"action": "click", "ref": r}]}),
+            r#"act.steps[0]: no field "action"; the fields are "app", "direction", "key", "op", "reason", "ref", "text""#,
+        ),
+        (
+            "act",
+            json!({"steps": [{"ref": r}]}),
+            r#"act.steps[0]: missing "op""#,
+        ),
+        (
+            "act",
+            json!({"steps": {"op": "click"}}),
+            "act.steps: must be a list",
+        ),
+        (
+            "act",
+            json!({"steps": []}),
+            "act.steps: has 0 items; it must have 1 to 8",
+        ),
+        (
+            "act",
+            json!({"steps": [{"op": "click", "ref": r}, {"op": "click", "ref": "Save"}]}),
+            "act.steps[1].ref: must be a ref from the newest tree, such as @s1:e4",
+        ),
+        (
+            "act",
+            json!({"steps": [{"op": "scroll", "ref": r}]}),
+            "act.steps[0]: scroll needs direction",
+        ),
+        (
+            "act",
+            json!({"steps": [{"op": "press", "app": "A", "key": "hyper+q"}]}),
+            key,
+        ),
+        (
+            "observe",
+            json!({"view": "video"}),
+            "observe.view: must be one of tree, image",
+        ),
+        (
+            "annotate",
+            json!({"shapes": [{"shape": "label", "x": 1001}]}),
+            "annotate.shapes[0].x: must be from 0 to 1000",
+        ),
+        (
+            "ask_user",
+            json!({"question": "x".repeat(301)}),
+            "ask_user.question: is too long; at most 300 characters",
+        ),
+        (
+            "shell",
+            json!({}),
+            r#"no tool "shell"; the tools are observe, act, annotate, ask_user"#,
+        ),
+    ] {
+        assert_eq!(validate(name, &args).unwrap_err(), says);
+    }
+    let long = validate("observe", &json!({ "x".repeat(5000): 1 })).unwrap_err();
+    assert!(long.len() < 120, "what the model sent comes back cut short");
+}

@@ -21,7 +21,7 @@ ClickWing is a free, open-source macOS menu bar app that operates your desktop a
 - The list of consequential words (Send, Delete, Pay and so on) covers English first; other languages follow. The default button of any dialog, and the rule that asks before acting in another app after reading a web page, mail or messages, apply in every language.
 - In Background mode, the default, the model never moves focus. In a web field ClickWing sets the text and reads it back. Text areas and rich text editors cannot be typed into that way, nor can a field where the set text does not stick: ClickWing then asks whether it may bring the app to the front for that turn, types, and gives the front back. A key press or pointer movement from you stops it. A page that reacts only to key presses, as some search boxes do, may keep the text yet not react to it, and ClickWing cannot always tell.
 - The model sees four tools: `observe`, `act`, `annotate` and `ask_user`.
-- Engines planned for 1.0: Claude Code on your own Claude plan, API keys (Anthropic, any OpenAI-compatible endpoint, OpenRouter) and local models through Ollama.
+- Engines planned for 1.0: Claude Code on your own Claude plan, API keys (Anthropic, any OpenAI-compatible endpoint, OpenRouter) and, as an experiment that is off by default, local models through Ollama or LM Studio. Results with a local model depend on the model and on your Mac: a 9B model with the context ClickWing uses (32,768 tokens) needs more than 16 GB of memory. ClickWing sets Ollama's context length itself, so there is nothing to configure.
 - No telemetry.
 
 The full design is in [the build spec](specs/ClickWing%20build%20spec.md). What the first tests found is in [docs/PHASE0.md](docs/PHASE0.md).

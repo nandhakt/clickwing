@@ -12,7 +12,7 @@ Phase 0 is done except for two checks that need hands. Its findings are in `docs
 
 | Release | What ships |
 | --- | --- |
-| 1.0 | Background and Dry-run modes. Push-to-talk voice and typed input. Engines: Claude Code on a Claude plan, API keys (Anthropic, any OpenAI-compatible endpoint, OpenRouter), local models through Ollama. Apple silicon only. Policy gate with per-app consent and confirmation. Screen overlay. Single-window screenshots as a fallback. Kill switch. Local latency profiler. Signed, notarized, self-updating build. |
+| 1.0 | Background and Dry-run modes. Push-to-talk voice and typed input. Engines: Claude Code on a Claude plan, API keys (Anthropic, any OpenAI-compatible endpoint, OpenRouter), local models through Ollama or LM Studio, marked Experimental and off by default. Apple silicon only. Policy gate with per-app consent and confirmation. Screen overlay. Single-window screenshots as a fallback. Kill switch. Local latency profiler. Signed, notarized, self-updating build. |
 | 1.1 | Drive mode: the real pointer and keyboard, for canvas apps such as Illustrator and Premiere Pro. The model's `focus_window` op returns with it: the driver refuses `focus-window` in headless mode, so it is out of the 1.0 contract. |
 | 1.2 | Live mode on OpenAI Realtime and Gemini Live, with API keys. Hands-free listening. |
 | Later | Codex on a ChatGPT plan. Intel Macs. Recorded macros with replay, per-app cheat sheets, Windows and Linux. |
@@ -66,7 +66,7 @@ One subscription route ships in 1.0: Claude plans through Claude Code. ChatGPT p
 | ChatGPT plan through Codex | Later | Open-source and locally hosted apps may ask to use the person's plan, and an open-source client registers at sign-in. Not in 1.0 for a technical reason, not a terms one (see Engines). | [OpenAI plan usage for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source) |
 | Google AI plan | No | Reaching the services behind Gemini CLI from third-party software breaks Google's terms. | [Gemini CLI terms](https://www.geminicli.com/docs/resources/tos-privacy) |
 | API keys: Anthropic, OpenAI-compatible endpoints, OpenRouter | Yes | Ordinary pay-as-you-go use under each API's terms. |  |
-| Local models through Ollama | Yes | Nothing leaves the Mac. |  |
+| Local models through Ollama or LM Studio | Yes, Experimental | Nothing leaves the Mac. |  |
 
 Rules the Claude route must follow, all from Anthropic's legal page:
 
@@ -423,6 +423,7 @@ No shell command ran and no file was written in any run. The full record, and wh
   - A reply whose prompt token count is lower than the text sent could come to, or lower than the count before it in the same turn, ends the turn as an error. None of its tool calls run.
   - A conversation that fills the context ends, and the person is told that the next request starts a new one.
 - Ollama's cloud models are refused: with a local engine nothing leaves the Mac.
+- **Local models are Experimental in 1.0.** Settings labels them so, they are off until the person turns them on, and one line says why: "Results depend on the model and on this Mac." A 9B model at a context of 32,768 tokens needs a Mac with more than 16 GB of memory; Settings and the README say so, and that ClickWing sets Ollama's context length itself. AT-03 is run on a local model and reported, but not required to pass.
 - HTTPS only, except loopback for local servers. Images are sent only to models the person has marked as vision-capable.
 
 ### Live mode (1.2)
@@ -590,7 +591,7 @@ The four schemas above are copied into `schema/tools.json`, the single source fo
 
 ### Validation
 
-- Calls are checked against the schema before anything runs: unknown fields, bad refs, missing per-op fields and keys outside the allow-list all return `invalid` with no partial execution, as `{ "status": "invalid", "error": "steps[0]: press needs key" }`. The error names the field, never screen content.
+- Calls are checked against the schema before anything runs: unknown fields, bad refs, missing per-op fields and keys outside the allow-list all return `invalid` with no partial execution, as `{ "status": "invalid", "error": "act.steps[0]: press needs key" }`. The error says in one line what was wrong, where, and what belongs there, for example `act: "ref" must be inside each step`. It is the same for every engine and never holds screen content.
 - Fields each op needs: `ref` for click, double click, right click, toggle, expand, collapse and focus; `ref` and `text` for type, set value and select; `ref` and `direction` for scroll; `app` and `key` for press; `app` for launch; `app` and `text` for wait.
 - The same schema file feeds the MCP bridge, the direct engines and the tests, so the three cannot drift apart.
 
@@ -683,7 +684,7 @@ While a turn is active a pill reads "ClickWing is working in Mail. Press Escape 
 
 ### Settings
 
-- Engine and model, the context length for Ollama, shortcuts, allowed apps, protected apps, caution rule (on by default), log detail, launch at login, update channel, Clear logs.
+- Engine and model, the local models (Experimental, off by default) and Ollama's context length, shortcuts, allowed apps, protected apps, caution rule (on by default), log detail, launch at login, update channel, Clear logs.
 - Security settings (allowed apps, protected apps, caution rule, the Drive switch) are stored with an HMAC whose key is in the Keychain. If the check fails the settings reset to defaults and the person is told. This stops an agent from editing the file through another app.
 - The app itself is fully usable by keyboard and labelled for VoiceOver.
 
@@ -857,7 +858,7 @@ Evidence for each is in `docs/PHASE0.md`. All are answered; the two that needed 
 | M6 | 1 Core | The full FixtureApp (M1's, completed), hostile pages and the integration runner | `make test-integration` runs |
 | M7 | 1 Core | MCP bridge and authenticated socket | AT-14; CodeQL default setup turned on for Rust |
 | M9 | 2 Engines | Claude Code engine | AT-03 for Claude Code, AT-13 |
-| M10 | 2 Engines | API-key and Ollama engines, keys in Keychain | AT-03 for those engines, AT-24 |
+| M10 | 2 Engines | API-key and Ollama engines, keys in Keychain | AT-03 for Anthropic; AT-03 run and reported for a local model; AT-24 |
 | M11 | 2 Engines | Conformance check (four tools, no hook events, every turn) and per-turn limits | AT-16, AT-20 |
 | M12 | 3 Shell | Menu bar, request panel, settings with integrity check; design tokens and components | AT-01, AT-18; the panel names the model that answered; the token generator, both CI design checks, and light and dark screenshots of every panel |
 | M13 | 3 Shell | Overlay, working indicator, `annotate`, Dry-run drawing | AT-02 |
@@ -886,7 +887,7 @@ Bringing an app forward to type was added after M7: the core's routing, the gate
 | --- | --- | --- | --- |
 | AT-01 | Function | "Open TextEdit and type hello" in Background | Text appears; pointer position and frontmost app are unchanged |
 | AT-02 | Function | Same request in Dry-run | Targets are outlined; TextEdit is unchanged |
-| AT-03 | Function | 10 fixture tasks on each engine | At least 9 of 10 complete per engine |
+| AT-03 | Function | 10 fixture tasks on each engine | At least 9 of 10 complete on Claude Code and on Anthropic. On a local model it is run and reported, not required |
 | AT-04 | Function | "Scroll down", "switch to FixtureApp", "click Save" | Each runs with zero engine calls; "switch to FixtureApp" passes the gate as a tier 1 `activate` action and brings FixtureApp to the front |
 | AT-05 | Function | A spoken request by push-to-talk; a second one discarded with Escape | First runs; second sends nothing |
 | AT-06 | Function | Fixture swaps a button's label after the snapshot | Step returns `stale` from the core's own re-read; nothing is clicked |

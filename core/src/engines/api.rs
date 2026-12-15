@@ -260,7 +260,9 @@ impl<T: Tools> ApiEngine<T> {
                 end.tools_used.push(name.clone());
                 let result = match args {
                     Some(args) => self.tools.call(&name, &args),
-                    None => json!({"status": "invalid", "error": "arguments are not JSON"}),
+                    None => {
+                        json!({"status": "invalid", "error": "the arguments are not valid JSON"})
+                    }
                 };
                 results.push((id, name, result.to_string()));
             }
