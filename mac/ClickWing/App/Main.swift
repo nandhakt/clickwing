@@ -1,0 +1,103 @@
+import AppKit
+
+@main @MainActor
+enum Main {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var model: Model?
+    private var menuBar: MenuBar?
+    private var panel: RequestPanel?
+    private var settings: SettingsWindow?
+    private var hotKey: HotKey?
+    private var resting: Timer?
+
+    func applicationDidFinishLaunching(_: Notification) {
+        // The unit tests load the app and make their own parts.
+        if NSClassFromString("XCTestCase") != nil { return }
+        let shell = SystemShell()
+        let model: Model
+        do {
+            model = Model(core: try Core.atHome(shell: shell))
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "ClickWing could not start"
+            alert.informativeText = error.reason
+            alert.runModal()
+            return NSApp.terminate(nil)
+        }
+        shell.model = model
+        let settings = SettingsWindow(model: model)
+        let panel = RequestPanel(model: model) { settings.show() }
+        menuBar = MenuBar(model: model, openPanel: panel.show) { settings.show($0) }
+        hotKey = HotKey { panel.toggle() }
+        (self.model, self.panel, self.settings) = (model, panel, settings)
+        model.needsPerson = panel.show
+        model.shortcutChanged = { [weak self] in self?.listen() }
+        listen()
+        // Claude Code is shut down after 10 minutes without a turn.
+        resting = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [core = model.core] _ in core.rest() }
+        if model.settingsRefused { settings.show() }
+        NSApp.mainMenu = editMenu()
+    }
+
+    private func listen() {
+        guard let model else { return }
+        model.shortcutTaken = hotKey?.register(model.settings.shortcut) == false
+    }
+
+    func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        guard let core = model?.core else { return .terminateNow }
+        model?.stop()
+        // Not on the main thread: a running turn may need it to end.
+        Task.detached {
+            core.shutDown()
+            await MainActor.run { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        return .terminateLater
+    }
+
+    /// Never drawn, as ClickWing has no Dock icon, but it is what makes the usual keys work.
+    private func editMenu() -> NSMenu {
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll), keyEquivalent: "a")
+        edit.addItem(withTitle: "Close", action: #selector(NSWindow.performClose), keyEquivalent: "w")
+        let item = NSMenuItem()
+        item.submenu = edit
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem())
+        menu.addItem(item)
+        return menu
+    }
+}
+
+extension Core {
+    /// The core with ClickWing's own folders and the helpers inside this app.
+    static func atHome(shell: MacShell) throws -> Core {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        return try Core(
+            support: library.appending(path: "Application Support/ClickWing").path,
+            logs: library.appending(path: "Logs/ClickWing").path,
+            helpers: Bundle.main.bundleURL.appending(path: "Contents/Helpers").path,
+            team: Identity.ownTeam ?? "", shell: shell)
+    }
+}
+
+extension Error {
+    /// The core's errors are written for the person.
+    var reason: String {
+        if case CoreError.Failed(let reason)? = self as? CoreError { return reason }
+        return localizedDescription
+    }
+}

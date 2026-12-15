@@ -3,12 +3,13 @@
 # (core/src/driver/) and the session (core/src/session.rs, core/src/session/) may call it.
 # Fails if any other source file names the driver's module, its binary or its folder variable,
 # or if the core starts a process anywhere but the wrapper and the Claude Code engine. Test code
-# included.
+# included. scripts/embed-helpers.sh is exempt: it copies the driver into the app and signs it,
+# and never runs it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 allowed='^(core/src/driver/|core/src/session\.rs$|core/src/session/)'
 files=$(git ls-files --cached --others --exclude-standard -- '*.rs' '*.swift' '*.sh' '*.py' '*.js' \
-  | grep -Ev "$allowed" | grep -v '^scripts/check-driver-door\.sh$' || true)
+  | grep -Ev "$allowed" | grep -Ev '^scripts/(check-driver-door|embed-helpers)\.sh$' || true)
 bad=0
 check() {  # pattern, files, why
   local hits

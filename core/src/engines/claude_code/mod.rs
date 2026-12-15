@@ -8,6 +8,8 @@
 use super::{Engine, PROMPT, TurnLeft};
 pub use super::{EngineError, Status, TurnEnd};
 use serde_json::{Value, json};
+use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -35,7 +37,7 @@ const GRACE: Duration = Duration::from_secs(3);
 
 /// Whether the person's `claude` can be used: new enough, and signed in.
 pub fn status(claude: &Path) -> Status {
-    let Ok(out) = Command::new(claude).arg("--version").output() else {
+    let Ok(out) = command(claude).arg("--version").output() else {
         return Status::NotInstalled;
     };
     let text = String::from_utf8_lossy(&out.stdout);
@@ -52,10 +54,33 @@ pub fn status(claude: &Path) -> Status {
             MIN_VERSION.map(|n| n.to_string()).join(".")
         ));
     }
-    match Command::new(claude).args(["auth", "status"]).output() {
+    match command(claude).args(["auth", "status"]).output() {
         Ok(o) if o.status.success() => Status::Ready,
         _ => Status::NotSignedIn,
     }
+}
+
+/// The person's `claude`, with its own folder first on `PATH`: an app opened from Finder gets
+/// a short one, and a `claude` installed with npm starts `node` from beside it.
+fn command(claude: &Path) -> Command {
+    let mut dirs: Vec<PathBuf> = claude.parent().map(PathBuf::from).into_iter().collect();
+    dirs.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
+    let mut cmd = Command::new(claude);
+    cmd.env("PATH", env::join_paths(dirs).unwrap_or_default());
+    cmd
+}
+
+/// The person's `claude`: on `PATH`, or where its installers put it. Never Claude Code's
+/// configuration folder.
+// ponytail: an npm prefix of the person's own is not found when ClickWing starts from Finder.
+pub fn find() -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> =
+        env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
+    dirs.extend(env::home_dir().map(|h| h.join(".local/bin")));
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    dirs.into_iter()
+        .map(|d| d.join("claude"))
+        .find(|c| c.is_file())
 }
 
 pub struct Config {
@@ -208,15 +233,20 @@ impl ClaudeCode {
         let config = json!({"mcpServers": {"clickwing": {"type": "stdio",
             "command": self.cfg.bridge, "args": [self.cfg.token]}}});
         fs::write(&mcp, config.to_string())?;
-        let mut cmd = Command::new(&self.cfg.claude);
+        let mut cmd = command(&self.cfg.claude);
+        let path = cmd
+            .get_envs()
+            .find_map(|(k, v)| (k == "PATH").then_some(v?));
+        let path = path.map(OsString::from).unwrap_or_default();
         cmd.args(args(&self.cfg.model, &prompt, &mcp))
             .current_dir(&work)
             .env_clear()
+            .env("PATH", path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        for k in ["HOME", "PATH", "USER", "LANG", "TMPDIR"] {
-            if let Some(v) = std::env::var_os(k) {
+        for k in ["HOME", "USER", "LANG", "TMPDIR"] {
+            if let Some(v) = env::var_os(k) {
                 cmd.env(k, v);
             }
         }

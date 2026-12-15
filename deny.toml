@@ -11,6 +11,16 @@ allow = [
   "MIT",
   "Unicode-3.0", # the Unicode data tables in unicode-normalization (NFKC for the gate)
 ]
+# UniFFI links the core into the Mac app (DECISIONS.md, D23). MPL-2.0 covers its own files only,
+# which are used unchanged. Allowed for these crates and no other.
+exceptions = [
+  { crate = "uniffi", allow = ["MPL-2.0"] },
+  { crate = "uniffi_core", allow = ["MPL-2.0"] },
+  { crate = "uniffi_internal_macros", allow = ["MPL-2.0"] },
+  { crate = "uniffi_macros", allow = ["MPL-2.0"] },
+  { crate = "uniffi_meta", allow = ["MPL-2.0"] },
+  { crate = "uniffi_pipeline", allow = ["MPL-2.0"] },
+]
 
 [sources]
 unknown-registry = "deny"

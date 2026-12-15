@@ -1,0 +1,26 @@
+[package]
+name = "clickwing-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Not the workspace's lints: UniFFI writes the unsafe code that crosses into Swift. Nothing
+# written by hand here may be unsafe, and the crate only passes values on.
+[lints.cargo]
+unused_dependencies = "warn"
+
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[features]
+# The generator of the Swift side, run by scripts/build-core.sh. Never in the app.
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[dependencies]
+clickwing-core = { path = "../core" }
+uniffi = "0.33"

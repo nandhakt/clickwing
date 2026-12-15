@@ -57,15 +57,21 @@ What exists today. The full planned layout is in the spec, under "Repository, bu
 ```text
 App.xcconfig            BUNDLE_ID, the one place the bundle ID is set
 Cargo.toml              the workspace; rust-toolchain.toml pins Rust; deny.toml sets the dependency rules
-core/                   Rust crate clickwing-core: src/driver/ wraps agent-desktop (M4); src/policy/ is the gate (M5);
+core/                   Rust crate clickwing-core: src/app.rs is what the Mac app talks to; src/settings.rs signs and checks the
+                        settings; src/log.rs is the action log (M12);
+                        src/driver/ wraps agent-desktop (M4); src/policy/ is the gate (M5);
                         src/session.rs is the one door from a request through the gate to the driver (M6)
                         src/bridge_server/ is the socket the MCP bridge connects to (M7)
                         src/engines/claude_code/ runs the person's claude, boxed to four tools (M9);
                         src/engines/api.rs is the API-key and Ollama engines, src/engines/keys.rs the Keychain (M10);
                         src/tools.rs validates each tool call and hands it to the session (M9)
 bridge/                 Rust binary clickwing-mcp: relays Claude Code's MCP messages to the socket, no logic (M7)
+ffi/                    Rust crate clickwing-ffi: the UniFFI layer between core/ and mac/, no logic (M12)
+mac/                    the Xcode project, ClickWing.app (M12): App/ (menu bar, the shell the core calls), Panels/, Design/
+                        (Tokens.swift is generated; Metrics.swift holds what DESIGN.md says only in words), ClickWingTests/
 cli/                    test only: clickwing-cli, the scripted shell that runs fixture/scenarios/ (M6) and fixture/tasks/ (M9)
-scripts/                check-driver-door.sh: rule 1, run by make test
+scripts/                check-driver-door.sh: rule 1; check-design.sh: rule 6; gen-tokens writes Tokens.swift and the colours
+                        from tokens.json; build-core.sh and embed-helpers.sh are run by Xcode
 design/replacekit/      DESIGN.md (binding), tokens.json, LICENSE.md, logos/
 docs/                   PHASE0.md: what phase 0 found, the two manual checks included
 schema/                 tools.json: the four tools, copied from the spec's Tool contract (a test keeps them equal)
@@ -76,7 +82,7 @@ fixture/                FixtureApp/ (the test window, built as FixtureApp and Fi
                         scenarios/ (one TOML file per check), tasks/ (requests for a real engine: AT-03, AT-13),
                         policy-overlay.toml (the test policy), ollama-recorder.py (measures a local model's run)
 specs/                  the build spec and its one-page summary
-third_party/            agent-desktop.lock (the pinned driver), its usage guide, NOTICE
+third_party/            agent-desktop.lock (the pinned driver), its usage guide, NOTICE, licences/
 .github/                workflows/ci.yml, CODEOWNERS
 ```
 
@@ -84,7 +90,9 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 
 | Command | Does |
 | --- | --- |
-| `make test` | Everything CI runs: secret scan, the driver-door check, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` |
+| `make test` | Everything CI runs: secret scan, the driver-door and design checks, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check`, then builds the Mac app and runs its tests. Needs the Xcode version in `.github/workflows/ci.yml` |
+| `make dev` | Builds the app (Debug) and opens it. To keep the Accessibility grant from build to build, name a signing identity in `mac/Local.xcconfig`, which git ignores (see `mac/ClickWing.xcconfig`). The app can act only if the pinned driver is unpacked, as for `make test-integration` |
+| `make screenshots` | Every panel and Settings section, light and dark, in `build/screenshots/`. Switches look grey there: macOS draws them so in a window that is not in front |
 | `make test-integration` | Builds FixtureApp, runs every ignored test (the ones that need Accessibility, AT-06 among them), then every scenario in `fixture/scenarios/`. Sends real key events (AT-29), so nobody may use the Mac while it runs. Needs Accessibility for the app running it, `SIGN_ID` set to the hash of a codesigning identity with a team (for AT-14), no FixtureApp already open, and the pinned driver unpacked in `build/agent-desktop/<version>/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`). Must pass on the dedicated Mac before a release and whenever the pin changes |
 | `make test-engine` | AT-03, AT-13 and AT-16 on a real engine: has it carry out each request in `fixture/tasks/`. By default the person's own Claude Code (needs a signed-in `claude` on `PATH`); `CLICKWING_ENGINE=anthropic`, `openai` or `openrouter` uses the key saved for that engine (below) and prints the tokens each task used, and `ollama` a local Ollama (ClickWing sets the context length itself; do not set `OLLAMA_CONTEXT_LENGTH`); `CLICKWING_MODEL` names the model. Uses the maintainer's plan or a billed key, so CI and `make test-integration` never run it; ask before running it. Needs what `make test-integration` needs except `SIGN_ID` |
 | `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app`, `build/FixtureNotes.app` and `build/TargetProbe` |
@@ -95,7 +103,7 @@ To save a key in the Keychain for an engine (here `anthropic`). Never suggest `e
 read -rs KEY && printf %s "$KEY" | cargo run -q -p clickwing-cli -- --store-key anthropic; unset KEY
 ```
 
-`make dev` and `make bench` arrive with the milestones that give them something to run (M12, M18). A test that needs Accessibility is marked `#[ignore]` with its reason, so `make test` and CI skip it and `make test-integration` runs it.
+`make bench` arrives with M18. A test that needs Accessibility is marked `#[ignore]` with its reason, so `make test` and CI skip it and `make test-integration` runs it.
 
 ## Status
 
@@ -111,7 +119,8 @@ read -rs KEY && printf %s "$KEY" | cargo run -q -p clickwing-cli -- --store-key 
 | M9 Claude Code engine | Done. AT-03 (10 of 10) and AT-13 pass on Claude Code with `make test-engine` (`DECISIONS.md`, D19) |
 | M10 API-key and Ollama engines, keys in Keychain | Done. AT-24 passes on the build Mac. AT-03 on Anthropic: 10 of 10 with `claude-sonnet-5-5`. Local models are Experimental and off by default: AT-03 on Ollama was run and reported, not passed (`DECISIONS.md`, D21) |
 | M11 Conformance check and per-turn limits | Done. AT-16 and AT-20 pass (`DECISIONS.md`, D22) |
-| M12 to M23 | Not started. M8 was removed with Codex |
+| M12 Menu bar, request panel, settings | Done. AT-01 (through the panel, with a stand-in model) and AT-18 pass on the build Mac (`DECISIONS.md`, D23). Until M14 the panels that ask do not exist, so an app must be allowed in Settings first and a step that needs confirmation is refused |
+| M13 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 

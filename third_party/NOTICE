@@ -9,5 +9,24 @@ agent-desktop v1.4.1
   - third_party/agent-desktop-usage.md is the unmodified output of that release's
     `skills get desktop` and `skills get platform` commands.
 
-Added when they are bundled (M12): SN Pro and JetBrains Mono (SIL Open Font License 1.1)
-and Phosphor Icons (MIT), each with its licence text.
+SN Pro
+  https://github.com/supernotes/sn-pro
+  SIL Open Font License 1.1: third_party/licences/SNPro-OFL.txt. Bundled unmodified.
+
+JetBrains Mono
+  https://github.com/JetBrains/JetBrainsMono
+  SIL Open Font License 1.1: third_party/licences/JetBrainsMono-OFL.txt. Bundled unmodified.
+
+Phosphor Icons v2.0.8
+  https://github.com/phosphor-icons/core
+  MIT: third_party/licences/Phosphor-MIT.txt. The icons in mac/ClickWing/Assets.xcassets are
+  from it; each duotone icon is split into its line and its fill, so that they can take two
+  colours.
+
+UniFFI 0.33.0 (uniffi and the uniffi_* crates)
+  https://github.com/mozilla/uniffi-rs
+  Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/. Used unmodified as a dependency;
+  its source is at the address above and on crates.io.
+
+The logo and the app icon made from it (mac/ClickWing/Assets.xcassets/Logo,
+mac/ClickWing/AppIcon.icon) are not under the MIT licence: see design/replacekit/LICENSE.md.

@@ -14,14 +14,14 @@
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const LOCK: &str = include_str!("../../../third_party/agent-desktop.lock");
 const SLOW_SNAPSHOT_MS: u128 = 1_000;
@@ -324,6 +324,12 @@ impl Driver {
         Ok(now.value)
     }
 
+    /// Whether the app has a window to read.
+    pub fn has_window(&self, app: &str) -> bool {
+        self.run(&["list-windows", &format!("--app={app}")], None)
+            .is_ok_and(|w| w.as_array().is_some_and(|w| !w.is_empty()))
+    }
+
     /// Part of the pre-typing check: a live read shows the field focused and not secure, and
     /// `list-windows` shows its window as the key window.
     pub fn ready_to_type(&mut self, target: &str) -> bool {
@@ -444,15 +450,11 @@ impl Driver {
                          "nodes": nodes, "ms": ms as u64 }));
     }
 
-    /// One line in the private log, with the time added. Bundle IDs, counts and timings only,
+    /// One line in the latency log, with the time added. Bundle IDs, counts and timings only,
     /// never screen content. A failed write never fails the step.
-    // ponytail: shares the latency log until the action log exists; move focus_moved there then.
-    pub(crate) fn log(&self, mut line: Value) {
-        line["ts"] = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs())
-            .into();
-        let _ = append_private(&self.latency_log, &line.to_string());
+    fn log(&self, mut line: Value) {
+        line["ts"] = crate::log::now_ms().into();
+        let _ = crate::log::append_private(&self.latency_log, &line.to_string());
     }
 }
 
@@ -615,15 +617,6 @@ pub(crate) fn pinned_version() -> &'static str {
     LOCK.lines()
         .find_map(|l| l.strip_prefix("version v"))
         .expect("third_party/agent-desktop.lock has a version line")
-}
-
-fn append_private(path: &Path, line: &str) -> io::Result<()> {
-    let mut f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)?;
-    writeln!(f, "{line}")
 }
 
 fn failed(code: &str, message: &str) -> DriverError {

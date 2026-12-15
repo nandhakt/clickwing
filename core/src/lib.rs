@@ -15,3 +15,9 @@ pub mod annotate;
 pub mod engines;
 // The four tools as the model calls them: validated against the schema, then run by the session.
 pub mod tools;
+// The action log and the files every log shares.
+pub mod log;
+// The person's settings, signed so that nothing else can change them.
+pub mod settings;
+// What the Mac app calls: settings, engines and one turn at a time.
+pub mod app;

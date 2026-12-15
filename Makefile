@@ -1,14 +1,18 @@
 # ClickWing. `make test` is what CI runs; run it before every commit.
-# Needs: the Rust toolchain in rust-toolchain.toml, gitleaks and cargo-deny.
-.PHONY: test secrets-scan door fmt lint unit deny test-integration test-engine
+# Needs: a Mac with the Xcode in .github/workflows/ci.yml, the Rust toolchain in
+# rust-toolchain.toml, gitleaks and cargo-deny.
+.PHONY: test secrets-scan door design fmt lint unit deny mac dev screenshots test-integration test-engine
 
-test: secrets-scan door fmt lint unit deny
+test: secrets-scan door design fmt lint unit deny mac
 
 secrets-scan:  ## no secret in any commit
 	gitleaks git --no-banner --redact .
 
 door:  ## rule 1: only the driver wrapper and the session reach the driver
 	scripts/check-driver-door.sh
+
+design:  ## rule 6: no raw colours or sizes in views; the generated tokens match tokens.json
+	scripts/check-design.sh
 
 fmt:
 	cargo fmt --all --check
@@ -22,6 +26,18 @@ unit:
 
 deny:  ## advisories, licences, crate sources
 	cargo deny check
+
+XCODE := xcodebuild -quiet -project mac/ClickWing.xcodeproj -scheme ClickWing -derivedDataPath build/xcode
+APP := build/xcode/Build/Products/Debug/ClickWing.app
+mac:  ## build the app with the core in it, and run its tests
+	$(XCODE) test
+
+dev:  ## build the app and open it
+	$(XCODE) build
+	open $(APP)
+
+screenshots:  ## every panel and Settings section, light and dark, in build/screenshots/
+	TEST_RUNNER_CLICKWING_SHOTS=$(CURDIR)/build/screenshots $(XCODE) test -only-testing:ClickWingTests/Screenshots
 
 # The tests that need Accessibility and a real FixtureApp: every ignored test, then every
 # fixture scenario through the core with a scripted shell. Not run by CI.

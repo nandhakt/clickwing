@@ -1,0 +1,462 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		7F030DF9693A9A2050D119C2 /* clickwing_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEF44680B8175CEEEE4A3A55 /* clickwing_ffi.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		33BA4B5B3611D77C5580EAB7 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C7E35A00F49096F8985B1443 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B127E585035AF05DEBB81FAF;
+			remoteInfo = ClickWing;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		101A832E881C1EA276CA8475 /* ClickWingTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ClickWingTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A700AA4175BD0D40DF1E8122 /* ClickWing.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClickWing.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		FEF44680B8175CEEEE4A3A55 /* clickwing_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = clickwing_ffi.swift; sourceTree = "<group>"; };
+		"TEMP_DC9C09BA-F84F-4112-8AFB-6185EF52CEE5" /* ClickWing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = ClickWing.xcconfig; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		2348429C5A4E003DE8C2F186 /* ClickWing */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = ClickWing;
+			sourceTree = "<group>";
+		};
+		582757FF56AC141322AF5C4E /* ClickWingTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = ClickWingTests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXGroup section */
+		3F0531B89DD6F8318E576421 /* Generated */ = {
+			isa = PBXGroup;
+			children = (
+				FEF44680B8175CEEEE4A3A55 /* clickwing_ffi.swift */,
+			);
+			path = Generated;
+			sourceTree = "<group>";
+		};
+		6F50126CD99C8AF98FC0821A = {
+			isa = PBXGroup;
+			children = (
+				2348429C5A4E003DE8C2F186 /* ClickWing */,
+				582757FF56AC141322AF5C4E /* ClickWingTests */,
+				3F0531B89DD6F8318E576421 /* Generated */,
+				C76045A6D20EC16F3D6C2786 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C76045A6D20EC16F3D6C2786 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A700AA4175BD0D40DF1E8122 /* ClickWing.app */,
+				101A832E881C1EA276CA8475 /* ClickWingTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		"TEMP_2C8E8149-A091-4A10-9FBB-F684266D10B0" /* mac */ = {
+			isa = PBXGroup;
+			children = (
+				"TEMP_DC9C09BA-F84F-4112-8AFB-6185EF52CEE5" /* ClickWing.xcconfig */,
+			);
+			path = mac;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B127E585035AF05DEBB81FAF /* ClickWing */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 74C34F79C0991B08347F9FF6 /* Build configuration list for PBXNativeTarget "ClickWing" */;
+			buildPhases = (
+				D0DE38E828EFE1C686B9F2CB /* Build the core */,
+				64C7CF232EF8AABC2CD2080A /* Sources */,
+				8E2556A3F8FBED65600D6794 /* Resources */,
+				D3B3C49BE0904F0D4D42DAE3 /* Embed and sign the helpers */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				2348429C5A4E003DE8C2F186 /* ClickWing */,
+			);
+			name = ClickWing;
+			packageProductDependencies = (
+			);
+			productName = ClickWing;
+			productReference = A700AA4175BD0D40DF1E8122 /* ClickWing.app */;
+			productType = "com.apple.product-type.application";
+		};
+		F958D060E9D31724E621F61B /* ClickWingTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FE6EBECB6450189B7FEE50F8 /* Build configuration list for PBXNativeTarget "ClickWingTests" */;
+			buildPhases = (
+				65D75922CF6189357818D9FF /* Sources */,
+				4D71FC50BD47909D1275A647 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A45E80EC167BA3157E0E9A8E /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				582757FF56AC141322AF5C4E /* ClickWingTests */,
+			);
+			name = ClickWingTests;
+			packageProductDependencies = (
+			);
+			productName = ClickWingTests;
+			productReference = 101A832E881C1EA276CA8475 /* ClickWingTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C7E35A00F49096F8985B1443 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					B127E585035AF05DEBB81FAF = {
+						ProvisioningStyle = Manual;
+					};
+					F958D060E9D31724E621F61B = {
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = BB1CF6C6E24F4664BD584519 /* Build configuration list for PBXProject "ClickWing" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 6F50126CD99C8AF98FC0821A;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = C76045A6D20EC16F3D6C2786 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B127E585035AF05DEBB81FAF /* ClickWing */,
+				F958D060E9D31724E621F61B /* ClickWingTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4D71FC50BD47909D1275A647 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8E2556A3F8FBED65600D6794 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		D0DE38E828EFE1C686B9F2CB /* Build the core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build the core";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/Generated/clickwing_ffi.swift",
+				"$(SRCROOT)/Generated/clickwing_ffiFFI.h",
+				"$(SRCROOT)/Generated/lib/libclickwing_ffi.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/../scripts/build-core.sh\"";
+		};
+		D3B3C49BE0904F0D4D42DAE3 /* Embed and sign the helpers */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Embed and sign the helpers";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/../scripts/embed-helpers.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		64C7CF232EF8AABC2CD2080A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7F030DF9693A9A2050D119C2 /* clickwing_ffi.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		65D75922CF6189357818D9FF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A45E80EC167BA3157E0E9A8E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B127E585035AF05DEBB81FAF /* ClickWing */;
+			targetProxy = 33BA4B5B3611D77C5580EAB7 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		2A181E436AD22DFB9AA5FA78 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ClickWing.app/Contents/MacOS/ClickWing";
+			};
+			name = Debug;
+		};
+		4924F0E5232C525BA430905E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		838983B4968E573E29B5CAF9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = "TEMP_DC9C09BA-F84F-4112-8AFB-6185EF52CEE5" /* ClickWing.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		95CA1B939B1D75AE171CA83B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ClickWing.app/Contents/MacOS/ClickWing";
+			};
+			name = Release;
+		};
+		DB3123CD78B2490DACBE4A18 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = "TEMP_DC9C09BA-F84F-4112-8AFB-6185EF52CEE5" /* ClickWing.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		F5DDD6FBC7DD65C9D8BB7FD4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		74C34F79C0991B08347F9FF6 /* Build configuration list for PBXNativeTarget "ClickWing" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F5DDD6FBC7DD65C9D8BB7FD4 /* Debug */,
+				4924F0E5232C525BA430905E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BB1CF6C6E24F4664BD584519 /* Build configuration list for PBXProject "ClickWing" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				838983B4968E573E29B5CAF9 /* Debug */,
+				DB3123CD78B2490DACBE4A18 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		FE6EBECB6450189B7FEE50F8 /* Build configuration list for PBXNativeTarget "ClickWingTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2A181E436AD22DFB9AA5FA78 /* Debug */,
+				95CA1B939B1D75AE171CA83B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = C7E35A00F49096F8985B1443 /* Project object */;
+}

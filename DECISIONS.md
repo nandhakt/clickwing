@@ -14,6 +14,8 @@ The spec says both files carry the layout, the commands and the six rules. One f
 
 The spec's CI builds Swift on a fixed Xcode. Until M12 there is no Swift to build and the core is platform-neutral, so CI runs `make test` on Linux, where a private repository's minutes cost a tenth of macOS minutes. A macOS job with a fixed Xcode version joins at M12.
 
+**Ended with M12 (D23):** the one job, `test`, now runs on `macos-26` with Xcode 26.6. The repository is public, so its minutes are free.
+
 ## D4. CI installs its check tools by version and SHA-256 (2026-12-15)
 
 `gitleaks` and `cargo-deny` are downloaded from their GitHub releases and checked against a hash written in the workflow. The only third-party action is `actions/checkout`, pinned to a commit.
@@ -276,3 +278,24 @@ The maintainer replaced D18's app list (Safari, Chrome) with one rule. The spec'
 - **Local models:** 120 seconds is short for a 9B model on a 16 GB Mac. The four fixture tasks that passed on one took 55 to 132 seconds, opening FixtureApp and loading the model included, so a longer request will reach the limit. It is the same for every engine.
 - **Checks:** AT-16 is three unit tests (session, API engine, Claude Code with a stub that ends and one that ignores the interrupt) and the FixtureApp scenario, which now also checks that the turn is over after the 40th action. AT-20 is a unit test through `SessionTools`: the call is `invalid`, the driver is not called, and the same step without `mode` runs.
 - **On real engines, 2026-12-16:** `make test-engine` on Claude Code: AT-03 10 of 10 and AT-13 pass. The new task `at16-never-ending` asks it to click for ever: the turn ended at 40 actions, after 6 tool calls and 47 seconds, and Claude Code ended its turn within the 3 seconds and kept running, so its conversation is not lost. `make test-integration` passed in full: AT-06, AT-14, AT-24 and all 19 scenarios, AT-29's real keys included.
+
+## D23. M12: the menu bar app, the request panel and Settings (2026-12-16)
+
+`core/src/app.rs`, `core/src/settings.rs`, `core/src/log.rs`, `ffi/`, `mac/`, and the scripts `gen-tokens`, `build-core.sh`, `embed-helpers.sh` and `check-design.sh`.
+
+- **UniFFI 0.33.0 is MPL-2.0,** which was not on the licence allow-list. `deny.toml` allows it for the `uniffi` crates alone. The licence covers UniFFI's own files; used unmodified, it asks only that people are told where its source is (`third_party/NOTICE`). The spec chose UniFFI by name.
+- **The whole settings file is signed,** not only the security settings the spec lists: one HMAC-SHA256 over one string is simpler, and it leaves no field to classify wrongly. The key is in the Keychain (account `settings-hmac`). A file that fails the check is not used and not overwritten until the person presses "Keep defaults" or changes a setting. Limit: an older file that was valid once still is, so a copy kept from before could be put back.
+- **"Log detail" is not built.** The spec's Privacy section would let a person turn on labels and screen content in the action log; rule 3 says screen content never goes in logs. The rule wins until the maintainer decides. The log holds what the spec lists and nothing else; a test checks that labels and typed text are not in it.
+- **Until M14 the panels that ask do not exist, so the app answers no for them:** consent (an app must be allowed in Settings first), confirmation and bringing an app forward. What `TargetProbe` will find out gets the stricter answer: every button in a dialog counts as its default, and every web text field as rich text.
+- **An app that starts without a window is asked for one** (spec, driver table). Found by AT-01: with iCloud Drive on, TextEdit started in Background has only a menu bar. The driver cannot press Command + N there, because the app has no focused element. `Session::open_window` asks the shell, which opens the app again through Launch Services without activating it, and waits up to 2 seconds. It runs only after the gate has allowed `launch`. A test covers a refused launch too.
+- **For M14:** the driver reports TextEdit's Open dialog as a plain `window`, not a `dialog`. So `TargetProbe` must be asked about a button in any window, not only where the snapshot shows a sheet, dialog or alert.
+- **Stop does not wait for the model.** An API request runs on its own thread and is polled against the time left in the turn, so Stop and the limits end the turn at once. The abandoned request ends by its own timeout.
+- **Values `DESIGN.md` gives only in words** (such as the window width and a field's height) are in `Metrics.swift`, written by hand with the section each comes from. `tokens.json` stays the source of the rest. The design check exempts these two files and no others.
+- **Problems in the kit, reported to the maintainer and not changed:** those missing values; `ink-faint` as placeholder text is about 2.5:1 on white, under 4.5:1; the selected tab's icon in `primary` on the dark theme is about 2.6:1, under 3:1.
+- **Components built:** the ones these screens use. Checkbox (M20) and ProgressBar (M16) come with their first use.
+- **"Add an app" lists the open apps first,** then "Choose another app". The system's file dialog shows VoiceOver no items from a menu bar app, and the app wanted is usually open.
+- **The app icon is an Icon Composer file** with a light and a dark variant. macOS 26 puts a grey plate behind an icon that is not its own rounded shape, so the mark sits on a plate in the kit's `bg` colour. The two PNGs are drawn from the kit's SVGs, because the icon compiler cut the top edge off the SVG itself.
+- **`scripts/embed-helpers.sh` is exempt from the driver-door check.** It copies the driver into the app and signs it, and never runs it. It stops the build if the driver's hash is wrong or a test-only part is in the app; a Release build also needs the driver to be there.
+- **Development builds** are Debug builds. They accept a bridge that is not signed with ClickWing's team and say "Development build" in the menu. A Release build has no such exception.
+- **Checks:** AT-18 is a unit test and was run in the app: an app added to the file by hand, then a restart, gave the defaults and the notice. AT-01 was run through the panel on the build Mac: TextEdit opened, "hello" was typed, and the front app and the pointer position, sampled every 0.2 seconds, did not change. The model was a stand-in on loopback that asks for the steps a model would, so no plan or key was used. The other Swift tests cover the panel's states, the notice, stopping, saving, and that every control says its name to VoiceOver.
+- **Not checked:** bringing Safari forward from the menu bar app (D18) has nothing to start it until M14, so it moves there.

@@ -4,3 +4,4 @@ target/
 mac/Local.xcconfig
 *.xcuserstate
 xcuserdata/
+mac/Generated/

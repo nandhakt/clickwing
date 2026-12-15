@@ -16,11 +16,14 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
 use std::time::Duration;
 
 pub const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1";
 pub const OPENAI_URL: &str = "https://api.openai.com/v1";
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
+pub const LM_STUDIO_URL: &str = "http://localhost:1234/v1";
 pub const OLLAMA_URL: &str = "http://localhost:11434/api";
 /// The Anthropic engine's model until the person picks another: speed and cost (D21).
 pub const ANTHROPIC_MODEL: &str = "claude-sonnet-5-5";
@@ -28,6 +31,8 @@ pub const ANTHROPIC_MODEL: &str = "claude-sonnet-5-5";
 const ANTHROPIC_VERSION: &str = "2026-10-21";
 /// How long a server on this Mac may take to say what it is running.
 const ASK_TIMEOUT: Duration = Duration::from_secs(5);
+/// How often a waiting request looks at whether the turn is over.
+const POLL: Duration = Duration::from_millis(200);
 /// The context asked of Ollama until the person sets another.
 pub const OLLAMA_CONTEXT: u32 = 32_768;
 /// The smallest context a local model may run with: the longest AT-03 task held 22,400 tokens.
@@ -406,13 +411,25 @@ impl<T: Tools> ApiEngine<T> {
             }
         };
         let url = format!("{}/{path}", self.cfg.base_url);
-        let (code, reply) =
-            request(&self.agent, &self.cfg, &url, Some(body), left).map_err(|e| {
-                EngineError::Failed(match e {
-                    Unsent::NoKey => NO_KEY.into(),
-                    Unsent::Http(e) => format!("could not reach the model: {e}"),
-                })
-            })?;
+        // On a thread of its own, so that Stop does not wait for the model.
+        // ponytail: a stopped request is left to end by itself, at the turn's limit at the latest.
+        let (tx, answer) = mpsc::channel();
+        let (agent, cfg) = (self.agent.clone(), self.cfg.clone());
+        thread::spawn(move || tx.send(request(&agent, &cfg, &url, Some(body), left)));
+        let answer = loop {
+            match answer.recv_timeout(POLL) {
+                Ok(answer) => break answer,
+                Err(RecvTimeoutError::Timeout) => self.tools.turn_left(),
+                Err(_) => Err("the request ended without an answer".into()),
+            }
+            .map_err(EngineError::Failed)?;
+        };
+        let (code, reply) = answer.map_err(|e| {
+            EngineError::Failed(match e {
+                Unsent::NoKey => NO_KEY.into(),
+                Unsent::Http(e) => format!("could not reach the model: {e}"),
+            })
+        })?;
         match (code, reason(&reply)) {
             (200..=299, _) => Ok(reply),
             (400, why) if self.context.is_some() && why.contains("context") => Err(self.full()),
@@ -579,11 +596,11 @@ fn read_openai(message: &Value, finish: &Value) -> Reply {
 }
 
 /// HTTPS anywhere; plain HTTP only to this Mac.
-fn allowed_url(url: &str) -> bool {
+pub(crate) fn allowed_url(url: &str) -> bool {
     url.starts_with("https://") || (url.starts_with("http://") && is_local(url))
 }
 
-fn is_local(url: &str) -> bool {
+pub(crate) fn is_local(url: &str) -> bool {
     let rest = url.split_once("://").map_or("", |(_, rest)| rest);
     let host = rest.split('/').next().unwrap_or("");
     let host = match host.rsplit_once(':') {

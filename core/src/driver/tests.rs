@@ -344,7 +344,7 @@ fn the_pin_comes_from_the_lock_file() {
 #[test]
 #[ignore = "needs Accessibility and build/FixtureApp.app"]
 fn at06_relabelled_button_is_stale_and_nothing_is_clicked() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .to_path_buf();

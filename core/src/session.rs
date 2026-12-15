@@ -7,11 +7,16 @@
 use crate::annotate::Overlay;
 use crate::driver::{Driver, DriverError, Step};
 pub use crate::driver::{Facts, Snapshot};
+use crate::log::{ActionLog, now_ms};
 use crate::policy::{
     Action, Decision, MAX_ACTIONS, MAX_IDLE_SECS, Op, Refusal, Settings, Target, Turn, classify,
+    is_format,
 };
+use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const MAX_STEPS: usize = 8;
@@ -30,6 +35,8 @@ pub trait Shell {
     fn is_default_button(&self, app: &str, facts: &Facts) -> bool;
     /// Bring an app forward (fast path only). False if it could not.
     fn activate(&mut self, bundle_id: &str) -> bool;
+    /// Ask a running app with no window to open one, without bringing it forward.
+    fn open_window(&mut self, _bundle_id: &str) {}
     /// `TargetProbe`: whether this text element is rich text, whose page never hears a set
     /// value. Web text areas count: the accessibility tree cannot tell them from editors.
     fn is_rich_text(&self, app: &str, facts: &Facts) -> bool;
@@ -43,6 +50,8 @@ pub trait Shell {
     fn bring_forward(&mut self, app: &str, facts: &Facts) -> bool;
     /// `ask_user`: the question and up to 4 choices. None when dismissed.
     fn ask(&mut self, question: &str, choices: &[String]) -> Option<String>;
+    /// One line for the request panel, such as "Reading Mail". Shown, never kept.
+    fn progress(&mut self, _line: &str) {}
 }
 
 /// One step as the tool contract's `act` gives it, already validated against the schema.
@@ -59,6 +68,8 @@ pub struct Request {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Executed,
+    /// Dry-run: it passed the gate and was not done.
+    Previewed,
     DeniedByUser,
     Blocked,
     Stale,
@@ -72,6 +83,7 @@ impl Status {
     pub fn as_str(self) -> &'static str {
         match self {
             Status::Executed => "executed",
+            Status::Previewed => "previewed",
             Status::DeniedByUser => "denied_by_user",
             Status::Blocked => "blocked",
             Status::Stale => "stale",
@@ -108,6 +120,12 @@ pub struct Session<S: Shell> {
     driver: Driver,
     pub shell: S,
     pub settings: Settings,
+    /// Dry-run: the gate runs every check and no step is done.
+    pub dry_run: bool,
+    pub log: ActionLog,
+    /// Set from any thread to stop the turn, without waiting for a step that is running.
+    /// Whoever sets it clears it before the next turn.
+    pub stop: Arc<AtomicBool>,
     turn: Turn,
     recent: VecDeque<Instant>,
     last_input: Instant,
@@ -131,6 +149,9 @@ impl<S: Shell> Session<S> {
             driver,
             shell,
             settings,
+            dry_run: false,
+            log: ActionLog::default(),
+            stop: Arc::default(),
             turn: Turn::default(),
             recent: VecDeque::new(),
             last_input: Instant::now(),
@@ -139,10 +160,16 @@ impl<S: Shell> Session<S> {
         })
     }
 
+    /// The bundled driver, in the app's helper folder.
+    pub fn driver_in(helpers: &Path) -> PathBuf {
+        helpers.join("agent-desktop")
+    }
+
     /// The person spoke or typed: a new turn starts with nothing on disk and fresh limits.
     pub fn begin_turn(&mut self) {
         self.end_turn();
         self.turn = Turn::default();
+        self.log.turn = now_ms();
         self.recent.clear();
         self.last_input = Instant::now();
         self.denials = 0;
@@ -178,7 +205,7 @@ impl<S: Shell> Session<S> {
         if self.denials >= DENIALS_TO_END_TURN {
             return Err("Stopped: you said no twice.".into());
         }
-        if self.turn.aborted {
+        if self.turn.aborted || self.stop.load(Ordering::SeqCst) {
             return Err("Stopped.".into());
         }
         if self.turn.actions >= MAX_ACTIONS {
@@ -209,6 +236,7 @@ impl<S: Shell> Session<S> {
             key: None,
         };
         self.decide(&action, &target, false)?;
+        self.shell.progress(&format!("Reading {}", shown(app)));
         let snap = self.driver.snapshot(app, root).map_err(|e| match e {
             DriverError::Stale { .. } => plain(Status::Stale),
             DriverError::Failed { code, .. } => StepResult {
@@ -231,8 +259,14 @@ impl<S: Shell> Session<S> {
         }
         let (mut results, mut tree, mut last_app) = (Vec::new(), None, None);
         for r in steps {
+            let label = r.target.as_deref().and_then(|t| self.driver.facts(t));
+            let label = label.map(|(_, f)| f.label.clone()).unwrap_or_default();
             let (result, fresh, app) = self.step(r);
-            let stop = result.status != Status::Executed || result.tier == 3;
+            if let Some(line) = said(r, &label, app.as_deref(), result.status) {
+                self.shell.progress(&line);
+            }
+            let went = matches!(result.status, Status::Executed | Status::Previewed);
+            let stop = !went || result.tier == 3;
             results.push(result);
             tree = fresh.or(tree);
             last_app = app.or(last_app);
@@ -305,6 +339,16 @@ impl<S: Shell> Session<S> {
             Ok(d) => d,
             Err(refused) => return (refused, None, Some(app)),
         };
+        if self.dry_run {
+            self.count();
+            let previewed = StepResult {
+                tier,
+                rule,
+                confirmed,
+                ..plain(Status::Previewed)
+            };
+            return (previewed, None, Some(app));
+        }
         // Background mode: no step may take the front. Activate is the one that means to.
         let front = (op != Op::Activate)
             .then(|| self.shell.frontmost())
@@ -313,7 +357,13 @@ impl<S: Shell> Session<S> {
             Some(Step::Type { target: t, text }) if web_text => {
                 self.type_web(&action, &mut target, &app, &t, &text, confirmed)
             }
-            Some(s) => Ok(self.driver.act(&s)),
+            Some(s) => {
+                let done = self.driver.act(&s);
+                if op == Op::Launch && done.is_ok() {
+                    self.open_window(&app, &target.bundle_id);
+                }
+                Ok(done)
+            }
             None if self.shell.activate(&target.bundle_id) => Ok(Ok(())),
             None => Ok(Err(DriverError::Failed {
                 code: "ACTIVATE".into(),
@@ -338,6 +388,19 @@ impl<S: Shell> Session<S> {
             Ok(Err(DriverError::Failed { code, .. })) => {
                 (done(Status::DriverError, Some(code)), None, Some(app))
             }
+        }
+    }
+
+    /// An app started in Background may come up with no window, as TextEdit does. The shell asks
+    /// it for one, as a click on its Dock icon would, and the front stays where it is.
+    fn open_window(&mut self, app: &str, bundle_id: &str) {
+        if self.driver.has_window(app) {
+            return;
+        }
+        self.shell.open_window(bundle_id);
+        let until = Instant::now() + Duration::from_secs(2);
+        while !self.driver.has_window(app) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
@@ -455,23 +518,47 @@ impl<S: Shell> Session<S> {
         } else {
             "focus_moved"
         };
-        self.driver
-            .log(serde_json::json!({ "event": event, "op": format!("{op:?}"),
-            "front_was": was, "front_became": now, "restored": restored }));
+        self.log.write(
+            json!({ "event": event, "step": format!("{op:?}"), "front_was": was,
+            "front_became": now, "restored": restored }),
+        );
         Some(event)
     }
 
-    /// The gate, with consent and confirmation asked through the shell. Each answer is input
-    /// from the person, so the turn clock starts again.
-    /// Ok is (tier, rule, confirmed); Err is the refusal to return. `confirmed` is true when
-    /// the person already confirmed this step, so it is not asked again.
+    /// The gate, and one line in the action log for what it decided.
     fn decide(
         &mut self,
         a: &Action,
         t: &Target,
         confirmed: bool,
     ) -> Result<(u8, Option<String>, bool), StepResult> {
+        let d = self.ask_gate(a, t, confirmed);
+        let (tier, rule, decision) = match &d {
+            Ok((tier, rule, true)) => (*tier, rule, "confirmed"),
+            Ok((tier, rule, false)) => (*tier, rule, "allowed"),
+            Err(r) => (r.tier, &r.rule, r.status.as_str()),
+        };
+        let mut line = json!({ "bundle_id": t.bundle_id, "step": format!("{:?}", a.op),
+            "tier": tier, "rule": rule, "decision": decision });
+        if self.dry_run {
+            line["dry_run"] = Value::Bool(true);
+        }
+        self.log.write(line);
+        d
+    }
+
+    /// The gate, with consent and confirmation asked through the shell. Each answer is input
+    /// from the person, so the turn clock starts again.
+    /// Ok is (tier, rule, confirmed); Err is the refusal to return. `confirmed` is true when
+    /// the person already confirmed this step, so it is not asked again.
+    fn ask_gate(
+        &mut self,
+        a: &Action,
+        t: &Target,
+        confirmed: bool,
+    ) -> Result<(u8, Option<String>, bool), StepResult> {
         loop {
+            self.turn.aborted |= self.stop.load(Ordering::SeqCst);
             self.turn.idle_secs = self.last_input.elapsed().as_secs() as u32;
             let second_ago = Instant::now() - Duration::from_secs(1);
             self.recent.retain(|at| *at > second_ago);
@@ -622,6 +709,51 @@ impl<S: Shell> Session<S> {
         };
         Some((op, step, app))
     }
+}
+
+/// Text from the screen or the model, for one line in the request panel: no control or bidi
+/// characters, and short.
+fn shown(text: &str) -> String {
+    let clean = text.chars().filter(|c| !c.is_control() && !is_format(*c));
+    let mut short: String = clean.clone().take(40).collect();
+    if clean.count() > 40 {
+        short.push('…');
+    }
+    short
+}
+
+/// What the request panel says about a step. Never the text that was typed.
+fn said(r: &Request, label: &str, app: Option<&str>, status: Status) -> Option<String> {
+    let app = shown(app.or(r.app.as_deref()).unwrap_or("the app"));
+    let label = shown(label);
+    let what = if label.trim().is_empty() {
+        &app
+    } else {
+        &label
+    };
+    let (did, would) = match r.op? {
+        Op::Click | Op::DoubleClick | Op::RightClick => ("Clicked", "click"),
+        Op::Type | Op::SetValue => ("Typed in", "type in"),
+        Op::Press => ("Pressed a key in", "press a key in"),
+        Op::Scroll => ("Scrolled", "scroll"),
+        Op::Select => ("Chose an option in", "choose an option in"),
+        Op::Toggle => ("Switched", "switch"),
+        Op::Expand | Op::Launch => ("Opened", "open"),
+        Op::Collapse => ("Closed", "close"),
+        Op::Focus => ("Moved to", "move to"),
+        Op::Activate => ("Switched to", "switch to"),
+        Op::Wait => ("Waited for", "wait for"),
+        Op::Observe => return None,
+    };
+    Some(match status {
+        Status::Executed => format!("{did} {what}"),
+        Status::Previewed => format!("Would {would} {what}"),
+        Status::DeniedByUser => format!("Not allowed: {would} {what}"),
+        Status::Blocked => format!("Blocked: {would} {what}"),
+        Status::DriverError => format!("Could not {would} {what}"),
+        Status::Stale => format!("{app} changed, reading it again"),
+        Status::Aborted | Status::Limit | Status::Invalid => return None,
+    })
 }
 
 fn plain(status: Status) -> StepResult {

@@ -142,7 +142,8 @@ fn error(id: Value, code: i32, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-fn new_token() -> io::Result<String> {
+/// 32 random bytes, in hex.
+pub(crate) fn new_token() -> io::Result<String> {
     let mut bytes = [0u8; TOKEN_BYTES];
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())

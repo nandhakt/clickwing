@@ -513,12 +513,7 @@ fn claude_task(
     request: &str,
     model: Option<String>,
 ) -> Result<TurnEnd, String> {
-    let claude = env::var_os("PATH")
-        .into_iter()
-        .flat_map(|p| env::split_paths(&p).collect::<Vec<_>>())
-        .map(|d| d.join("claude"))
-        .find(|c| c.is_file())
-        .ok_or("claude is not on PATH")?;
+    let claude = claude_code::find().ok_or("claude was not found")?;
     match claude_code::status(&claude) {
         Status::Ready => {}
         other => return Err(format!("Claude Code: {other:?}")),

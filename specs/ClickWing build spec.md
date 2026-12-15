@@ -275,7 +275,7 @@ All reading and acting on other apps goes through one pinned `agent-desktop` rel
 | Keys | `press <combo> --app <name>` | Key names validated against an allow-list first. Takes an app or window, not a ref |
 | Scroll | `scroll`, `scroll-to` |  |
 | Controls | `select`, `toggle`, `check`, `uncheck`, `expand`, `collapse`, `focus` |  |
-| Apps and windows | `launch`, `list-apps`, `list-windows` | Lists also feed consent and target facts, including the owning process, and show the key window for the pre-typing check |
+| Apps and windows | `launch`, `list-apps`, `list-windows` | Lists also feed consent and target facts, including the owning process, and show the key window for the pre-typing check. If `launch` leaves the app with no window, the shell asks Launch Services to open the app again without bringing it forward, as a click on its Dock icon would. This is part of the `launch` step the gate has already allowed |
 | Wait | `wait` | Bounded to 5 seconds per step |
 
 Not used in 1.0: `batch` (its text appears in process arguments), `clipboard-get`, `sandbox`, `screenshot` (ClickWing captures windows itself), all `mouse-*` and held-key commands, the `--headed` flag on anything but `type` when bringing an app forward, `--interval-ms`, `launch`'s `--arg`, `--env`, `--cwd` and `--cdp` options (they start an app with arguments or a debugging port), the tool's own MCP server, which would bypass the gate, and `focus-window`, which the driver refuses in headless mode and which could not bring Safari forward when headed; the shell activates apps itself. In Background mode the model never moves focus: it reads and acts on any allowed app by name. Only the person can allow ClickWing to bring an app forward to type, per app, per turn. Every row above was checked against the v1.4.1 binary's `--help` in phase 0.
@@ -750,9 +750,9 @@ clickwing/
 
 ### Build and test
 
-- `make dev` builds the core, generates Swift bindings with UniFFI and opens the app. `make test` runs Rust and Swift unit tests. `make test-integration` builds FixtureApp, runs every test marked as needing Accessibility (the ignored tests), then runs every scenario in `fixture/scenarios/` through the core with the scripted shell, so it needs Accessibility on the machine.
+- `make dev` builds the core, generates Swift bindings with UniFFI and opens the app. `make test` runs Rust and Swift unit tests. `make screenshots` writes every panel, light and dark, to `build/screenshots/`. `make test-integration` builds FixtureApp, runs every test marked as needing Accessibility (the ignored tests), then runs every scenario in `fixture/scenarios/` through the core with the scripted shell, so it needs Accessibility on the machine.
 - The test policy (`fixture/policy-overlay.toml`) lets FixtureApp stand in for a browser. It reaches the gate only through the core's `test-overlay` feature, which only `clickwing-cli` turns on; the release build must not.
-- Toolchains are pinned: `rust-toolchain.toml` for Rust, a fixed Xcode version in CI.
+- Toolchains are pinned: `rust-toolchain.toml` for Rust, a fixed Xcode version in CI, which runs on macOS.
 - CI on every pull request: the driver-door check (`scripts/check-driver-door.sh`: nothing but the driver wrapper and the session reaches the driver, test code included), `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check`, Swift build and tests, and the two design checks (no raw colours or sizes in `mac/`; generated tokens match `tokens.json`). Every case in `policy/cases.toml` must pass.
 - Integration tests that need Accessibility run on a dedicated Mac before each release, because hosted CI runners cannot be granted that permission reliably. AT-29 sends real key events, so nobody may use that Mac while it runs.
 
@@ -771,7 +771,7 @@ Entitlements are the minimum: hardened runtime and `com.apple.security.device.au
 ### Supply chain
 
 - `Cargo.lock` and `Package.resolved` are committed. Dependency updates arrive as reviewed pull requests.
-- `cargo deny` fails the build on known advisories and on licenses outside an allow-list.
+- `cargo deny` fails the build on known advisories and on licenses outside an allow-list. The one exception is UniFFI (MPL-2.0), used unmodified.
 - `agent-desktop` is pinned by version and hash; raising the pin is its own pull request, with `make test-integration` passing on the dedicated Mac.
 - A `CODEOWNERS` rule requires review for `policy/`, `core/src/policy/`, `prompts/`, `schema/` and the release workflow.
 - No Node or Python runtime ships in the app.

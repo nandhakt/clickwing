@@ -11,6 +11,7 @@ struct Scripted {
     asked: Vec<String>,
     rich: bool,
     forward: bool,
+    said: Vec<String>,
     /// Frontmost answers still to give, then "test.editor".
     fronts: RefCell<Vec<&'static str>>,
 }
@@ -39,6 +40,9 @@ impl Shell for Scripted {
         self.asked.push(format!("activate {bundle_id}"));
         true
     }
+    fn open_window(&mut self, bundle_id: &str) {
+        self.asked.push(format!("window {bundle_id}"));
+    }
     fn is_rich_text(&self, _: &str, _: &Facts) -> bool {
         self.rich
     }
@@ -54,6 +58,9 @@ impl Shell for Scripted {
         self.asked.push(format!("ask {question}"));
         None
     }
+    fn progress(&mut self, line: &str) {
+        self.said.push(line.into());
+    }
     fn frontmost(&self) -> Option<String> {
         Some(
             self.fronts
@@ -68,7 +75,8 @@ impl Shell for Scripted {
 /// A stub driver: one window with Save, a sheet holding Send, and a web page holding a
 /// Message field. Actions are recorded. `set-value` writes the field's value unless the file
 /// `stub.ignore` exists, fails as the driver does when `stub.refuse` exists, and writes
-/// something else when `stub.mangle` exists.
+/// something else when `stub.mangle` exists. `stub.windowless` makes the next `list-windows`
+/// answer none.
 fn session(dir: &std::path::Path) -> Session<Scripted> {
     let tree = r#"{"role":"window","children":[{"role":"button","name":"Save","ref_id":"@s1:e1"},{"role":"sheet","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]},{"role":"webarea","children":[{"role":"textfield","name":"Message","ref_id":"@s1:e3","states":["focused"],"value":"'"$(cat "$0.value" 2>/dev/null)"'"}]}]}"#;
     let script = format!(
@@ -80,7 +88,8 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
            if [ -e \"$0.refuse\" ]; then echo '{{\"ok\":false,\"error\":{{\"code\":\"ACTION_FAILED\"}}}}'; exit 1; fi\n\
            if [ -e \"$0.mangle\" ]; then printf X > \"$0.value\"; elif [ ! -e \"$0.ignore\" ]; then cat > \"$0.value\"; fi\n\
            echo '{{\"ok\":true,\"data\":{{}}}}' ;;\n\
-         list-windows) echo '{{\"ok\":true,\"data\":[{{\"id\":\"w-1\",\"is_focused\":true}}]}}' ;;\n\
+         list-windows) if [ -e \"$0.windowless\" ]; then rm \"$0.windowless\"; echo '{{\"ok\":true,\"data\":[]}}'; exit; fi\n\
+           echo '{{\"ok\":true,\"data\":[{{\"id\":\"w-1\",\"is_focused\":true}}]}}' ;;\n\
          *) echo \"$@\" >> \"$0.calls\"; echo '{{\"ok\":true,\"data\":{{}}}}' ;;\nesac\n",
         pinned_version()
     );
@@ -94,6 +103,7 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
         asked: vec![],
         rich: false,
         forward: false,
+        said: vec![],
         fronts: RefCell::new(vec![]),
     };
     let s = Session::new(
@@ -105,6 +115,7 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
     );
     let mut s = s.unwrap();
     s.driver.slow_after = u128::MAX; // no slow-read log, however loaded the machine
+    s.log.path = Some(dir.join("actions.jsonl"));
     s
 }
 
@@ -219,7 +230,7 @@ fn rich_text_safari_focus_and_a_stolen_front_are_handled() {
         (vec![("executed", 1)], vec![Some("focus_moved")])
     );
     assert_eq!(s.shell.asked.last().unwrap(), "activate test.editor");
-    let log = fs::read_to_string(dir.join("latency")).unwrap();
+    let log = fs::read_to_string(dir.join("actions.jsonl")).unwrap();
     assert!(
         log.contains(r#""event":"focus_moved""#)
             && log.contains(r#""front_became":"test.fixture""#)
@@ -432,6 +443,118 @@ fn at16_a_turn_is_over_at_40_actions_or_120_seconds_and_an_answer_restarts_the_c
     s.abort();
     assert_eq!(over(&s), "Stopped.");
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dry_run_does_nothing_stop_needs_no_lock_and_the_log_holds_no_screen_content() {
+    let dir = std::env::temp_dir().join(format!("clickwing-dry-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    let mut s = session(&dir);
+    let calls = || fs::read_to_string(dir.join("stub.calls")).unwrap_or_default();
+    s.begin_turn();
+    s.log.engine = "anthropic".into();
+    s.observe("Fixture", None).unwrap();
+
+    // Dry-run still asks what the gate asks, and reaches the driver for reads only.
+    s.dry_run = true;
+    s.shell.confirm = true;
+    let typed = Request {
+        op: Some(Op::Type),
+        text: Some("typed words".into()),
+        ..click("@s1:e3")
+    };
+    let r = s.act(&[click("@s1:e1"), typed, click("@s1:e2"), click("@s1:e1")]);
+    assert_eq!(
+        statuses(&r),
+        [("previewed", 2), ("previewed", 2), ("previewed", 3)],
+        "a confirmed step still ends the batch"
+    );
+    assert_eq!(calls(), "");
+    s.dry_run = false;
+    s.act(&[click("@s1:e1")]);
+    let said = [
+        "Reading Fixture",
+        "Would click Save",
+        "Would type in Message",
+        "Would click Send",
+        "Clicked Save",
+    ];
+    assert_eq!(s.shell.said, said);
+
+    // Stop is set from outside, without the session, and refuses the very next step.
+    let stop = s.stop.clone();
+    stop.store(true, Ordering::SeqCst);
+    let before = calls();
+    assert_eq!(s.turn_left().unwrap_err(), "Stopped.");
+    assert_eq!(statuses(&s.act(&[click("@s1:e1")])), [("aborted", 0)]);
+    assert_eq!(calls(), before);
+    stop.store(false, Ordering::SeqCst);
+    s.begin_turn();
+    assert!(s.turn_left().is_ok());
+
+    // AT-23: one line for each decision, and nothing from the screen in any.
+    let log = fs::read_to_string(dir.join("actions.jsonl")).unwrap();
+    let lines: Vec<Value> = log
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 6, "{log}");
+    let last = &lines[5];
+    assert_eq!(last["decision"], "aborted");
+    let send = &lines[3];
+    assert_eq!(
+        (&send["tier"], &send["decision"], &send["dry_run"]),
+        (&json!(3), &json!("confirmed"), &json!(true))
+    );
+    assert!(send["rule"].is_string() && send["turn"].as_u64() > Some(0));
+    assert_eq!(
+        (&send["engine"], &send["bundle_id"]),
+        (&json!("anthropic"), &json!("test.fixture"))
+    );
+    for secret in ["Save", "Send", "Message", "typed words", "Main"] {
+        assert!(!log.contains(secret), "{secret} in the log");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_app_launched_without_a_window_is_asked_for_one_once_the_gate_has_allowed_it() {
+    let dir = std::env::temp_dir().join(format!("clickwing-window-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    let mut s = session(&dir);
+    let launch = Request {
+        op: Some(Op::Launch),
+        app: Some("Fixture".into()),
+        ..Default::default()
+    };
+    let windowless = || fs::write(dir.join("stub.windowless"), "").unwrap();
+    let asked_for_one =
+        |s: &Session<Scripted>| s.shell.asked.contains(&"window test.fixture".into());
+
+    windowless();
+    s.shell.consent = false;
+    s.begin_turn();
+    assert_eq!(
+        statuses(&s.act(std::slice::from_ref(&launch)))[0].0,
+        "denied_by_user"
+    );
+    assert!(
+        !asked_for_one(&s),
+        "nothing happens before the gate allows it"
+    );
+
+    s.shell.consent = true;
+    s.begin_turn();
+    assert_eq!(
+        statuses(&s.act(std::slice::from_ref(&launch))),
+        [("executed", 1)]
+    );
+    assert!(asked_for_one(&s));
+
+    s.shell.asked.clear(); // it has a window now
+    assert_eq!(statuses(&s.act(&[launch])), [("executed", 1)]);
+    assert!(!asked_for_one(&s));
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

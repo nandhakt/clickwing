@@ -1,0 +1,112 @@
+use super::*;
+use crate::session::Facts;
+
+#[derive(Clone)]
+struct Nobody;
+
+impl Shell for Nobody {
+    fn identify(&self, _: &str) -> Option<(String, String)> {
+        None
+    }
+    fn consent(&mut self, _: &str, _: &str) -> bool {
+        false
+    }
+    fn confirm(&mut self, _: &str) -> bool {
+        false
+    }
+    fn is_default_button(&self, _: &str, _: &Facts) -> bool {
+        true
+    }
+    fn activate(&mut self, _: &str) -> bool {
+        false
+    }
+    fn is_rich_text(&self, _: &str, _: &Facts) -> bool {
+        true
+    }
+    fn frontmost(&self) -> Option<String> {
+        None
+    }
+    fn allow_forward(&mut self, _: &str) -> bool {
+        false
+    }
+    fn bring_forward(&mut self, _: &str, _: &Facts) -> bool {
+        false
+    }
+    fn ask(&mut self, _: &str, _: &[String]) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn an_engine_that_cannot_run_says_why_and_the_working_folder_is_emptied() {
+    let dir = std::env::temp_dir().join(format!("clickwing-app-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    let paths = || Paths {
+        support: dir.join("support"),
+        logs: dir.join("logs"),
+        helpers: dir.join("helpers"),
+    };
+    let left = dir.join("support/run/driver");
+    fs::create_dir_all(&left).unwrap();
+    let app = App::new(paths(), String::new(), Nobody).unwrap();
+    assert!(!left.exists(), "left by a crash, removed at launch");
+    assert!(!app.settings_refused());
+
+    let mut settings = AppSettings::default();
+    let mut why = |change: fn(&mut AppSettings)| {
+        change(&mut settings);
+        *lock(&app.settings) = settings.clone();
+        app.run_turn("hello").unwrap_err()
+    };
+    let off = why(|s| s.engine = EngineId::LmStudio);
+    assert!(off.contains("Local models are off"), "{off}");
+    let model = why(|s| s.local_models = true);
+    assert!(model.contains("Choose a model"), "{model}");
+    let address = why(|s| s.engine = EngineId::Compatible);
+    assert!(address.contains("server's address"), "{address}");
+    let off = why(|s| {
+        s.local_models = false;
+        s.compatible_url = "http://localhost:9/v1".into();
+    });
+    assert!(off.contains("Local models are off"), "{off}");
+
+    // A plain-text server elsewhere is refused before anything is signed or saved.
+    settings.compatible_url = "http://example.com/v1".into();
+    assert!(app.save_settings(settings).is_err());
+    assert!(!dir.join("support/settings.json").exists());
+
+    // AT-18: a file this ClickWing did not sign gives the defaults, and says so.
+    fs::write(
+        dir.join("support/settings.json"),
+        r#"{"settings":"{\"caution_rule\":false}","hmac":"00"}"#,
+    )
+    .unwrap();
+    let app = App::new(paths(), String::new(), Nobody).unwrap();
+    assert!(app.settings_refused() && app.settings() == AppSettings::default());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_gate_gets_the_persons_apps_and_the_engine_its_model() {
+    let entry = |id: &str| settings::AppEntry {
+        name: id.into(),
+        bundle_id: id.into(),
+        team_id: "T".into(),
+    };
+    let mut s = AppSettings {
+        allowed: vec![entry("a")],
+        protected: vec![entry("p")],
+        ..AppSettings::default()
+    };
+    let r = rules(&s);
+    assert_eq!(r.allowed, [("a".to_string(), "T".to_string())]);
+    assert_eq!(r.protected, ["p"]);
+    assert!(r.caution_rule);
+    assert_eq!(choice(&s).model, "sonnet");
+    s.engine = EngineId::Ollama;
+    s.models.insert("ollama".into(), " m ".into());
+    let cfg = api_config(&choice(&s)).unwrap();
+    assert_eq!((cfg.model.as_str(), cfg.think), ("m", false));
+    assert_eq!(cfg.api, Api::Ollama { num_ctx: 32_768 });
+    assert!(on_this_mac(&s));
+}
