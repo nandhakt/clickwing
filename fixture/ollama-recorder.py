@@ -2,10 +2,10 @@
 # CLICKWING_TEST_ONLY. Sits between ClickWing and Ollama to measure a run of make test-engine.
 #
 #   OLLAMA_HOST=127.0.0.1:11435 ollama serve
-#   fixture/ollama-recorder.py <log file> [--no-think]
+#   fixture/ollama-recorder.py <log file>
 #   fixture/ollama-recorder.py --self-test
 #
-# Passes each request on unchanged (--no-think turns thinking off) and logs counts, times, tool
+# Passes each request on unchanged and logs counts, times, tool
 # names, field names and statuses. Never text from the screen or the person.
 import http.client
 import json
@@ -47,7 +47,7 @@ def entry(q, code, body, secs):
     m = d.get("message", {})
     calls = [(c["function"]["name"], shape(c["function"]["arguments"])) for c in m.get("tool_calls") or []]
     return {
-        "first": len(q["messages"]) == 2, "num_ctx": q.get("options", {}).get("num_ctx"),
+        "first": len(q["messages"]) == 2, "num_ctx": q.get("options", {}).get("num_ctx"), "think": q.get("think"),
         "results": results, "code": code, "secs": round(secs, 1),
         "prompt": d.get("prompt_eval_count"), "cached": d.get("prompt_eval_cached_count"),
         "out": d.get("eval_count"), "done": d.get("done_reason"),
@@ -55,7 +55,7 @@ def entry(q, code, body, secs):
     }
 
 
-def recorder(port, upstream, log, no_think=False):
+def recorder(port, upstream, log):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -63,9 +63,6 @@ def recorder(port, upstream, log, no_think=False):
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("content-length", 0)))
             chat = json.loads(body) if self.path == "/api/chat" else None
-            if chat and no_think:
-                chat["think"] = False
-                body = json.dumps(chat).encode()
             start, up = time.time(), http.client.HTTPConnection("127.0.0.1", upstream)
             try:
                 up.request("POST", self.path, body, {"content-type": "application/json"})
@@ -144,4 +141,4 @@ if __name__ == "__main__":
     else:
         with open(sys.argv[1], "a", buffering=1) as f:
             write = lambda e: f.write(json.dumps({"at": time.strftime("%T"), **e}) + "\n")
-            recorder(11434, 11435, write, "--no-think" in sys.argv).serve_forever()
+            recorder(11434, 11435, write).serve_forever()

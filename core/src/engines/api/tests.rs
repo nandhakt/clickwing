@@ -75,6 +75,7 @@ fn engine<T: Tools>(api: Api, url: String, tools: T) -> ApiEngine<T> {
             "local".into()
         },
         key: Key::Plain("test-key".into()),
+        think: false,
     };
     ApiEngine::new(cfg, tools).unwrap()
 }
@@ -211,6 +212,7 @@ fn openai_compatible_turn_runs_tools_and_bad_arguments_are_invalid() {
     let seen = &seen.lock().unwrap()[2..];
     assert_eq!(header(&seen[0].0, "authorization"), Some("Bearer test-key"));
     assert_eq!(seen[0].1["messages"][0]["role"], "system");
+    assert_eq!(seen[0].1["reasoning_effort"], "none");
     assert_eq!(seen[0].1["tools"][0]["function"]["name"], "observe");
     let msgs = &seen[1].1["messages"];
     assert_eq!(
@@ -311,6 +313,7 @@ fn at24_the_key_is_found_only_in_the_keychain() {
         base_url: url,
         model: ANTHROPIC_MODEL.into(),
         key: Key::Keychain(account.clone()),
+        think: false,
     };
     assert_eq!(status(&cfg), Status::Ready);
     let mut e = ApiEngine::new(cfg.clone(), Recorder::default()).unwrap();
@@ -379,6 +382,7 @@ fn ollama_gets_the_context_length_on_every_request() {
     for (h, body) in &seen[1..] {
         assert_eq!(header(h, "path"), Some("/v1/chat"));
         assert_eq!(body["options"]["num_ctx"], 32_768);
+        assert_eq!(body["think"], false, "off unless the person turns it on");
         assert_eq!(
             (&body["truncate"], &body["shift"], &body["stream"]),
             (&json!(false), &json!(false), &json!(false))

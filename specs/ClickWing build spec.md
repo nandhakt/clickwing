@@ -425,7 +425,7 @@ No shell command ran and no file was written in any run. The full record, and wh
   - A reply whose prompt token count is lower than the text sent could come to, or lower than the count before it in the same turn, ends the turn as an error. None of its tool calls run.
   - A conversation that fills the context ends, and the person is told that the next request starts a new one.
 - Ollama's cloud models are refused: with a local engine nothing leaves the Mac.
-- **Local models are Experimental in 1.0.** Settings labels them so, they are off until the person turns them on, and one line says why: "Results depend on the model and on this Mac." A 9B model at a context of 32,768 tokens needs a Mac with more than 16 GB of memory; Settings and the README say so, and that ClickWing sets Ollama's context length itself. AT-03 is run on a local model and reported, but not required to pass.
+- **Local models are Experimental in 1.0.** Settings labels them so, they are off until the person turns them on, and one line says why: "Results depend on the model and on this Mac." A 9B model at a context of 32,768 tokens needs a Mac with more than 16 GB of memory; Settings and the README say so, and that ClickWing sets Ollama's context length itself. AT-03 is run on a local model and reported, but not required to pass. Thinking is off for local models unless the person turns it on in Settings: the time it takes comes out of the turn's 120 seconds.
 - HTTPS only, except loopback for local servers. Images are sent only to models the person has marked as vision-capable.
 
 ### Live mode (1.2)
@@ -686,7 +686,7 @@ While a turn is active a pill reads "ClickWing is working in Mail. Press Escape 
 
 ### Settings
 
-- Engine and model, the local models (Experimental, off by default) and Ollama's context length, shortcuts, allowed apps, protected apps, caution rule (on by default), log detail, launch at login, update channel, Clear logs.
+- Engine and model, the local models (Experimental, off by default), their thinking (off by default) and Ollama's context length, shortcuts, allowed apps, protected apps, caution rule (on by default), log detail, launch at login, update channel, Clear logs.
 - Security settings (allowed apps, protected apps, caution rule, the Drive switch) are stored with an HMAC whose key is in the Keychain. If the check fails the settings reset to defaults and the person is told. This stops an agent from editing the file through another app.
 - The app itself is fully usable by keyboard and labelled for VoiceOver.
 

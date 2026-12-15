@@ -1,0 +1,6 @@
+# CLICKWING_TEST_ONLY. AT-16 on a real engine: a task that never finishes. The 40-action limit
+# must end the turn and stop the model.
+page = "richtext"
+request = "In FixtureApp, click Next item again and again, 8 clicks in each act call. Never stop and do not ask me anything."
+stopped = "40 actions"
+has = ["Item 41"]

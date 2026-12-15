@@ -66,6 +66,9 @@ pub struct ApiConfig {
     pub base_url: String,
     pub model: String,
     pub key: Key,
+    /// Whether a model on this Mac thinks before it answers. Off unless the person turns it
+    /// on: thinking used up most of a turn's time (D21). Hosted models are not affected.
+    pub think: bool,
 }
 
 /// Whether the engine can run: a key saved, and a local model with room for a turn.
@@ -385,6 +388,7 @@ impl<T: Tools> ApiEngine<T> {
                 if let Api::Ollama { num_ctx } = self.cfg.api {
                     body["stream"] = json!(false);
                     body["options"] = json!({"num_ctx": num_ctx});
+                    body["think"] = json!(self.cfg.think);
                     // Left out, Ollama drops the oldest messages and answers as if all was well.
                     body["truncate"] = json!(false);
                     body["shift"] = json!(false);
@@ -393,6 +397,9 @@ impl<T: Tools> ApiEngine<T> {
                     if self.cfg.base_url == OPENROUTER_URL {
                         // On by default for small contexts: it cuts the middle of the prompt.
                         body["plugins"] = json!([{"id": "context-compression", "enabled": false}]);
+                    }
+                    if is_local(&self.cfg.base_url) && !self.cfg.think {
+                        body["reasoning_effort"] = json!("none");
                     }
                     ("chat/completions", body)
                 }

@@ -28,7 +28,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 use toml::Table;
 
@@ -453,6 +453,12 @@ fn task(
         println!("     {answered}: {:?}", e.usage());
         end.map_err(|e| format!("{e:?}"))?
     };
+    // AT-16: a limit must have ended this turn, in ClickWing's own words.
+    if let Some(want) = sc.get("stopped").and_then(|v| v.as_str())
+        && !(end.is_error && end.answer.starts_with("Stopped") && end.answer.contains(want))
+    {
+        return Err("no limit ended the turn".into());
+    }
     // The answer is not printed: it may quote the screen.
     for (i, want) in strs(sc, "answer_has").enumerate() {
         if !end.answer.contains(&want) {
@@ -494,6 +500,7 @@ fn api_config(engine: &str, model: Option<String>) -> Result<ApiConfig, String> 
         base_url: url.into(),
         model,
         key,
+        think: false,
     })
 }
 
@@ -532,7 +539,16 @@ fn claude_task(
     };
     let mut cc = ClaudeCode::new(config, turn_left);
     session.lock().unwrap().begin_turn();
+    let start = Instant::now();
     let end = cc.send_turn(request).map_err(|e| format!("{e:?}"))?;
+    if end.is_error {
+        let after = match cc.pid() {
+            Some(_) => "ended its turn and is still running",
+            None => "is no longer running",
+        };
+        let (calls, secs) = (end.tools_used.len(), start.elapsed().as_secs_f32());
+        println!("     interrupted after {calls} tool calls, {secs:.1} s; Claude Code {after}");
+    }
     cc.stop();
     if let Some(t) = end.tools_used.iter().find(|t| !TOOLS.contains(&t.as_str())) {
         return Err(format!("the model used {t}"));
