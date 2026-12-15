@@ -5,7 +5,7 @@
 
 # ClickWing
 
-ClickWing is a free, open-source macOS menu bar app that operates your desktop apps when you ask it to, by voice or by typing, using the model you choose. It works through the accessibility tree without moving your pointer, asks before anything consequential, and never gives the model a shell, a file tool or a browser of its own.
+ClickWing is a free, open-source macOS menu bar app that operates your desktop apps when you ask it to, by voice or by typing, using the model you choose. It works through the accessibility tree without moving your pointer or taking over your screen, asks before anything consequential, and never gives the model a shell, a file tool or a browser of its own.
 
 **Status: not released.** There is nothing to install yet. The design is complete and the first milestones are being built.
 
@@ -19,6 +19,7 @@ ClickWing is a free, open-source macOS menu bar app that operates your desktop a
 - A Swift shell (menu bar, panels, overlay) and a Rust core, in one signed app.
 - One policy gate in the core decides every action from the real target on screen. Sending, deleting, paying and similar actions need your confirmation every time.
 - The list of consequential words (Send, Delete, Pay and so on) covers English first; other languages follow. The default button of any dialog, and the rule that asks before acting in another app after reading a web page, mail or messages, apply in every language.
+- In Background mode, the default, the model never moves focus. Some web fields (in Safari, and text areas and rich text editors in any browser) cannot be typed into that way: ClickWing then asks whether it may bring the app to the front for that turn, types, and gives the front back. A key press or pointer movement from you stops it.
 - The model sees four tools: `observe`, `act`, `annotate` and `ask_user`.
 - Engines planned for 1.0: Claude Code on your own Claude plan, API keys (Anthropic, any OpenAI-compatible endpoint, OpenRouter) and local models through Ollama.
 - No telemetry.

@@ -28,6 +28,11 @@ struct Scripted {
     /// Bring FixtureApp forward while the next step runs. macOS 26 refuses a background
     /// app's own activation, so the fixture cannot take the front itself; the shell stages it.
     steal: Cell<bool>,
+    /// The answer to "bring <app> to the front to type here?"
+    forward: bool,
+    /// Put the front back where it was just after bringing an app forward, so the
+    /// pre-typing check finds another app in front.
+    steal_after_forward: bool,
 }
 
 impl Shell for Scripted {
@@ -59,6 +64,18 @@ impl Shell for Scripted {
         let out = Command::new("build/TargetProbe").arg(pid).args(at).output();
         out.is_ok_and(|o| o.stdout.starts_with(b"rich"))
     }
+    fn allow_forward(&mut self, _: &str) -> bool {
+        self.forward
+    }
+    // ponytail: activates the app only; each fixture app has one window, so it is the key one.
+    fn bring_forward(&mut self, app: &str, _: &Facts) -> bool {
+        let was = front();
+        let ok = bundle_id(app).is_some_and(|b| self.activate(&b));
+        if let Some(was) = was.filter(|_| self.steal_after_forward) {
+            self.activate(&was);
+        }
+        ok
+    }
     fn frontmost(&self) -> Option<String> {
         let now = front();
         if self.steal.replace(false) {
@@ -88,6 +105,14 @@ fn front() -> Option<String> {
     let out = String::from_utf8_lossy(&out.stdout).to_string();
     let id = out.trim().rsplit('=').next()?.trim_matches('"');
     (!id.is_empty()).then(|| id.to_string())
+}
+
+/// Leaves the Mac with the app that was in front before the scenario.
+fn front_becomes_after_open(bundle_id: &str) {
+    let _ = Command::new("/usr/bin/open")
+        .args(["-b", bundle_id])
+        .status();
+    front_becomes(bundle_id);
 }
 
 /// Waits up to 2 seconds for `bundle_id` to be frontmost.
@@ -165,6 +190,7 @@ fn run(driver: &Path, path: &Path) -> Result<(), String> {
     if apps.iter().any(|a| !pids(a).is_empty()) {
         return Err(format!("quit {} first", apps.join(" and ")));
     }
+    let start = front();
     let page = str_or(&sc, "page", "instructions");
     for app in &apps {
         let bundle = format!("build/{app}.app");
@@ -180,6 +206,9 @@ fn run(driver: &Path, path: &Path) -> Result<(), String> {
         let _ = Command::new("/bin/kill").arg(pid).status();
     }
     let _ = fs::remove_dir_all(&tmp);
+    if let Some(b) = start {
+        front_becomes_after_open(&b);
+    }
     result
 }
 
@@ -194,6 +223,8 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
         consent: bool_or(sc, "consent", true),
         confirm: bool_or(sc, "confirm", false),
         steal: Cell::new(false),
+        forward: false,
+        steal_after_forward: false,
     };
     let settings = Settings {
         allowed: allowed(apps),
@@ -221,6 +252,13 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
     if !bool_or(sc, "consent", true) {
         s.settings.allowed.clear();
     }
+    // The app in front while the steps run, standing for the person's own app.
+    if let Some(app) = sc.get("front").and_then(|v| v.as_str()) {
+        let b = bundle_id(app).ok_or("front: not a fixture app")?;
+        if !s.shell.activate(&b) {
+            return Err(format!("could not bring {app} to the front"));
+        }
+    }
     s.begin_turn();
     // What the model would have seen, to check that a secret never reached it.
     let (mut tree, mut seen) = (Value::Null, String::new());
@@ -237,6 +275,10 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
             if let Some(c) = step.get("confirm").and_then(|v| v.as_bool()) {
                 s.shell.confirm = c;
             }
+            if let Some(f) = step.get("forward").and_then(|v| v.as_bool()) {
+                s.shell.forward = f;
+            }
+            s.shell.steal_after_forward = bool_or(step, "steal_after_forward", false);
             // No step may leave another app in front (Background mode).
             let was = front();
             let mut note = None;
@@ -247,6 +289,12 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
                 }
                 "observe" => match s.observe(app, None) {
                     Ok(snap) => {
+                        // This read alone must lack these: nothing leaked into this app.
+                        for (n, x) in strs(step, "lacks").enumerate() {
+                            if snap.tree.to_string().contains(&x) {
+                                return Err(at(format!("lacks[{n}] was in {app}")));
+                            }
+                        }
                         tree = snap.tree;
                         seen.push_str(&tree.to_string());
                         "executed"
@@ -297,19 +345,14 @@ fn scenario(driver: &Path, tmp: &Path, apps: &[String], sc: &Table) -> Result<()
     s.settings.protected.clear();
     s.settings.allowed = allowed(apps);
     s.begin_turn();
-    let check = |k: &str| {
-        let v = sc.get(k).and_then(|v| v.as_array()).cloned();
-        let v = v.unwrap_or_default().into_iter();
-        v.filter_map(|x| x.as_str().map(String::from))
-    };
-    for want in check("has") {
+    for want in strs(sc, "has") {
         wait_for(&mut s, APP, &want)?;
     }
     let now = s.observe(APP, None).map_err(|r| r.status.as_str())?;
     seen.push_str(&now.tree.to_string());
     s.end_turn();
     // The value itself is never printed: it stands for a secret.
-    for (i, secret) in check("lacks").enumerate() {
+    for (i, secret) in strs(sc, "lacks").enumerate() {
         if seen.contains(&secret) {
             return Err(format!("lacks[{i}] was in a tree"));
         }
@@ -360,6 +403,12 @@ fn parse_op(op: &str) -> Option<Op> {
         "wait" => Op::Wait,
         _ => return None,
     })
+}
+
+fn strs(t: &Table, k: &str) -> impl Iterator<Item = String> + use<> {
+    let v = t.get(k).and_then(|v| v.as_array()).cloned();
+    let v = v.unwrap_or_default().into_iter();
+    v.filter_map(|x| x.as_str().map(String::from))
 }
 
 fn str_or<'a>(t: &'a Table, k: &str, default: &'a str) -> &'a str {

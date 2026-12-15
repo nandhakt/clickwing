@@ -106,6 +106,16 @@ fn model_values_never_become_flags_and_text_stays_off_the_command_line() {
         (args.join(" "), stdin),
         ("type @s1:e1 --stdin".into(), Some("secret words"))
     );
+    let forward = Step::TypeForward {
+        target: "@s1:e1".into(),
+        text: "secret words".into(),
+    };
+    let (args, stdin) = forward.args();
+    assert_eq!(
+        (args.join(" "), stdin),
+        ("type @s1:e1 --headed --stdin".into(), Some("secret words")),
+        "the one --headed command, never --interval-ms"
+    );
     let (args, _) = Step::Press {
         app: "--headed".into(),
         key: "--headed".into(),
@@ -419,4 +429,48 @@ fn at06_relabelled_button_is_stale_and_nothing_is_clicked() {
         Command::new("kill").arg(pid.to_string()).status().unwrap();
     }
     fs::remove_dir_all(tmp).unwrap();
+}
+
+#[test]
+fn ready_to_type_needs_the_field_focused_not_secure_and_its_window_key() {
+    let dir = std::env::temp_dir().join(format!("clickwing-ready-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    fs::create_dir_all(&dir).unwrap();
+    let stub = dir.join("stub");
+    // Each read answers from a file the test rewrites.
+    let script = "#!/bin/sh\ncase \"$1\" in\nsnapshot) cat \"$0.snap\" ;;\nlist-windows) cat \"$0.win\" ;;\nesac\n";
+    fs::write(&stub, script).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let snap = |states: &str| {
+        let s = format!(
+            r#"{{"ok":true,"data":{{"snapshot_id":"s1","window":{{"id":"w-1"}},"tree":{{"role":"window","children":[{{"role":"textfield","name":"Message","ref_id":"@s1:e1","states":[{states}]}}]}}}}}}"#
+        );
+        fs::write(dir.join("stub.snap"), s).unwrap();
+    };
+    let key = |id: &str| {
+        let w = format!(
+            r#"{{"ok":true,"data":[{{"id":"w-9","is_focused":false}},{{"id":"{id}","is_focused":true}}]}}"#
+        );
+        fs::write(dir.join("stub.win"), w).unwrap();
+    };
+    let mut d = Driver {
+        bin: stub,
+        home: dir.clone(),
+        latency_log: dir.join("latency.jsonl"),
+        slow_after: u128::MAX,
+        newest: HashMap::new(),
+    };
+    snap(r#""focused""#);
+    key("w-1");
+    d.snapshot("App", None).unwrap();
+    assert!(d.ready_to_type("@s1:e1"));
+    key("w-9");
+    assert!(!d.ready_to_type("@s1:e1"), "another window is key");
+    key("w-1");
+    snap("");
+    assert!(!d.ready_to_type("@s1:e1"), "the field lost focus");
+    snap(r#""focused","secure""#);
+    assert!(!d.ready_to_type("@s1:e1"), "the field became secure");
+    assert!(!d.ready_to_type("@s1:e2"), "not a ref the core handed out");
+    fs::remove_dir_all(dir).unwrap();
 }

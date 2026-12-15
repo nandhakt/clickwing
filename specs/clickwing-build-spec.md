@@ -33,7 +33,7 @@ A free, MIT-licensed macOS menu bar app that operates desktop apps by voice or t
 ## Plan
 - Six phases, 22 milestones, about 32 working days to 1.0 (an estimate, not redone since Codex was removed).
 - Phase 0 is a 3-day spike that must confirm the risky assumptions before building.
-- 28 acceptance tests, 14 of them security tests.
+- 29 acceptance tests, 15 of them security tests.
 
 ## Still open
 - Trademark and domain check for "ClickWing", and the bundle ID.

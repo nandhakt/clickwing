@@ -89,6 +89,12 @@ pub enum Step {
         target: String,
         text: String,
     },
+    /// Real key events, with the app already brought forward by the shell: the one use of
+    /// `--headed`. The whole text in one call, never `--interval-ms`.
+    TypeForward {
+        target: String,
+        text: String,
+    },
     Press {
         app: String,
         key: String,
@@ -120,6 +126,7 @@ impl Step {
             Click(t) | DoubleClick(t) | RightClick(t) | Toggle(t) | Expand(t) | Collapse(t)
             | Focus(t) => Some(t),
             Type { target, .. }
+            | TypeForward { target, .. }
             | SetValue { target, .. }
             | Scroll { target, .. }
             | Select { target, .. } => Some(target),
@@ -140,6 +147,9 @@ impl Step {
             Collapse(t) => (v(&["collapse", t]), None),
             Focus(t) => (v(&["focus", t]), None),
             Type { target, text } => (v(&["type", target, "--stdin"]), Some(text)),
+            TypeForward { target, text } => {
+                (v(&["type", target, "--headed", "--stdin"]), Some(text))
+            }
             SetValue { target, text } => (v(&["set-value", target, "--stdin"]), Some(text)),
             Scroll { target, direction } => (
                 v(&["scroll", target, &format!("--direction={direction}")]),
@@ -295,6 +305,27 @@ impl Driver {
         } else {
             Err(self.stale(&app))
         }
+    }
+
+    /// Part of the pre-typing check: a live read shows the field focused and not secure, and
+    /// `list-windows` shows its window as the key window.
+    pub fn ready_to_type(&mut self, target: &str) -> bool {
+        let Ok((app, known)) = self
+            .current(target)
+            .map(|(a, f)| (a.to_string(), f.clone()))
+        else {
+            return false;
+        };
+        let now = self.run(&snapshot_args(&app, Some(target), View::Controls), None);
+        let now = now
+            .ok()
+            .and_then(|d| read_snapshot(&app, d).ok()?.1.remove(target));
+        let key_window = self.run(&["list-windows", &format!("--app={app}")], None);
+        let key_window = key_window.ok().is_some_and(|w| {
+            let mut all = w.as_array().into_iter().flatten();
+            all.any(|w| w["id"] == known.window.as_str() && w["is_focused"] == true)
+        });
+        now.is_some_and(|n| n.focused && !n.secure) && key_window
     }
 
     fn stale(&mut self, app: &str) -> DriverError {

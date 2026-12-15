@@ -133,7 +133,7 @@ Boundary rules:
 
 ## Threat model
 
-The main risk is a model that reads hostile text on screen and then acts on the person's behalf; fifteen threats are listed with the control that answers each.
+The main risk is a model that reads hostile text on screen and then acts on the person's behalf; sixteen threats are listed with the control that answers each.
 
 | # | Threat | Example | Control | Risk left over |
 | --- | --- | --- | --- | --- |
@@ -152,6 +152,7 @@ The main risk is a model that reads hostile text on screen and then acts on the 
 | T13 | Kill switch fails | Event tap times out; app hangs. | Abort is a flag in the core checked before every step. Tap health watchdog pauses automation. Second stop route through a registered hotkey and the menu bar. | A full app hang during one in-flight step. |
 | T14 | Stolen credentials | API keys read from a config file. | Keys live only in the Keychain. Vendor logins are never touched. | Keychain access by other software the person approves. |
 | T15 | Data leak through allowed actions | Model types private text into a URL and loads it. | Long or query-bearing URLs typed by the model need confirmation; form submits need confirmation; caution rule. | Short leaks through search boxes on allowed sites. |
+| T16 | Real keys land in the wrong place | While ClickWing has a browser in front to type, the person switches apps or another window takes focus. | Bringing forward is asked per app, per turn. Keys go only after the pre-typing check (app in front, its window key, the field focused, the target unchanged). A hardware key or pointer movement stops the step. The front is given back after. | A focus change in the moment between the check and the keys: one re-read of the target. |
 
 Not defended against: an attacker with the person's unlocked Mac and password, a compromised macOS, or a provider that misuses what it is sent.
 
@@ -193,6 +194,18 @@ Rules live in versioned data files under `policy/` so they can be reviewed and t
 
 The first time a turn needs to read or act in an app, a panel asks: Not now, This session, or Always. The answer is stored against the app's bundle ID and signing team, so a look-alike app does not inherit it. Without an app named, `observe` reads only the focused window of the frontmost app.
 
+### Bringing an app forward to type
+
+Some fields cannot take typing in Background mode: every web field in Safari, and any web text area or rich text editor (an `AXTextArea` inside web content, which `TargetProbe` reports). The core routes a `type` step there to the person and the model never sees the difference: `type` stays `type`. Native fields and Chrome's single-line web fields are typed into in Background as before.
+
+- A panel, in the consent panel's style, asks: "ClickWing needs to bring <app> to the front to type here. Allow for this turn?" The answer holds for that app until the turn ends. Declining returns `denied_by_user` and counts toward the two denials that end a turn.
+- If allowed, the shell brings the app and the field's window to the front (`NSRunningApplication` or Launch Services; the driver's `focus-window` cannot bring Safari forward), and the core focuses the field.
+- Pre-typing check, right before keys are sent: the app is frontmost, its window is the key window, the field is focused, and a fresh read matches the target (role, label, frame) and is not secure. If any part fails, nothing is sent and the step returns `driver_error`.
+- The whole text goes in one call of real key events (`type --headed --stdin`), keyboard only, never one key at a time.
+- Any hardware key press, or pointer movement beyond 25 px, during the step stops it (Kill switch).
+- Afterwards the core gives the front back to the app that had it, whatever happened. The working pill shows throughout.
+- Every gate rule still applies to the typed text: line breaks, consequential words, the caution rule, secure fields and confirmation.
+
 ### Confirmation panel
 
 - It is its own window owned by the shell, above the overlay, and it takes clicks.
@@ -210,9 +223,10 @@ The first time a turn needs to read or act in an app, a panel asks: Not now, Thi
 1. Turn aborted or over a limit: refuse with `aborted`.
 2. Target is blocked: refuse with `blocked`.
 3. App not yet allowed: ask; refuse with `denied_by_user` if declined.
-4. Tier 3: confirm; refuse with `denied_by_user` if declined or timed out.
-5. Re-read the target and compare role, label, frame and owning process with the values classified. Any difference: refuse with `stale` and return a new snapshot. The core does this itself with a fresh read; it does not wait for the driver's `STALE_REF`, which a relabelled control does not raise.
-6. Execute, log, continue.
+4. Typing that needs the app in front, not yet allowed this turn: ask; refuse with `denied_by_user` if declined.
+5. Tier 3: confirm; refuse with `denied_by_user` if declined or timed out.
+6. Re-read the target and compare role, label, frame and owning process with the values classified. Any difference: refuse with `stale` and return a new snapshot. The core does this itself with a fresh read; it does not wait for the driver's `STALE_REF`, which a relabelled control does not raise.
+7. Execute, log, continue. In Background mode the core records the frontmost app before the step and, if the step moved it, gives the front back.
 
 A tier 3 step ends its batch: steps before it run, then the gate stops, confirms and runs it alone, so the panel always describes the screen as it is.
 
@@ -247,14 +261,14 @@ All reading and acting on other apps goes through one pinned `agent-desktop` rel
 | --- | --- | --- |
 | Read a tree | `snapshot --app <name> --compact --include-bounds` | The whole tree, static text included, so page text, mail bodies and status labels reach the model. Over 6,000 tokens: `--skeleton` instead, then `--root <ref>` on the region needed. The re-read before an action adds `-i --root <ref>`: controls only. A sheet is its own surface: `--surface sheet` |
 | Click | `click`, `double-click`, `right-click` | By ref |
-| Type | `type --stdin`, `set-value --stdin` | Text goes on stdin so it never appears in process arguments |
+| Type | `type --stdin`, `set-value --stdin`; `type --headed --stdin` only when bringing an app forward to type | Text goes on stdin so it never appears in process arguments. `set_value` on rich text is refused: the text changes but the page never hears it |
 | Keys | `press <combo> --app <name>` | Key names validated against an allow-list first. Takes an app or window, not a ref |
 | Scroll | `scroll`, `scroll-to` |  |
 | Controls | `select`, `toggle`, `check`, `uncheck`, `expand`, `collapse`, `focus` |  |
-| Apps and windows | `launch`, `list-apps`, `list-windows` | Lists also feed consent and target facts, including the owning process |
+| Apps and windows | `launch`, `list-apps`, `list-windows` | Lists also feed consent and target facts, including the owning process, and show the key window for the pre-typing check |
 | Wait | `wait` | Bounded to 5 seconds per step |
 
-Not used in 1.0: `batch` (its text appears in process arguments), `clipboard-get`, `sandbox`, `screenshot` (ClickWing captures windows itself), all `mouse-*` and held-key commands, the `--headed` flag, `launch`'s `--arg`, `--env`, `--cwd` and `--cdp` options (they start an app with arguments or a debugging port), the tool's own MCP server, which would bypass the gate, and `focus-window`, which the driver refuses in headless mode (it returns with Drive mode in 1.1). In Background mode the model never moves focus: it reads and acts on any allowed app by name. Every row above was checked against the v1.4.1 binary's `--help` in phase 0.
+Not used in 1.0: `batch` (its text appears in process arguments), `clipboard-get`, `sandbox`, `screenshot` (ClickWing captures windows itself), all `mouse-*` and held-key commands, the `--headed` flag on anything but `type` when bringing an app forward, `--interval-ms`, `launch`'s `--arg`, `--env`, `--cwd` and `--cdp` options (they start an app with arguments or a debugging port), the tool's own MCP server, which would bypass the gate, and `focus-window`, which the driver refuses in headless mode and which could not bring Safari forward when headed; the shell activates apps itself. In Background mode the model never moves focus: it reads and acts on any allowed app by name. Only the person can allow ClickWing to bring an app forward to type, per app, per turn. Every row above was checked against the v1.4.1 binary's `--help` in phase 0.
 
 ### Results and errors
 
@@ -277,14 +291,14 @@ The gate needs role, label, frame, owning process, whether the field is secure a
 | Secure field | Snapshot, `states: ["secure"]`; the value is absent and typing is not offered |
 | Default button of a dialog | Not in the driver. `TargetProbe` |
 
-`TargetProbe` is required. It lives in the shell and asks the accessibility API about the element at the target's position: whether it is its window's default button. The core calls it before classifying any click on a button inside a sheet, dialog or alert.
+`TargetProbe` is required. It lives in the shell and asks the accessibility API about the element at the target's position: whether it is its window's default button, and whether a web text element is a text area or rich text editor (`AXTextArea` inside web content; the driver calls every web text element `textfield`). The core calls it before classifying any click on a button inside a sheet, dialog or alert, and before `type` or `set_value` on web content.
 
 ### Modes
 
 | Mode | Reads | Acts | Ships |
 | --- | --- | --- | --- |
 | Dry-run | Yes | Nothing; targets are drawn on the overlay | 1.0 |
-| Background | Yes | Accessibility actions; the pointer and focus do not move | 1.0, default |
+| Background | Yes | Accessibility actions; the pointer never moves, and focus moves only when the person allows ClickWing to bring an app forward to type | 1.0, default |
 | Drive | Yes | Real pointer and keyboard through `--headed` and the `mouse-*` commands | 1.1, off until switched on in Settings |
 
 ### Known limits
@@ -292,6 +306,7 @@ The gate needs role, label, frame, owning process, whether the field is secure a
 - Apps with thin accessibility trees (canvas editors, games, some video players) can be read by screenshot but not driven until Drive mode.
 - Pop-up menus cannot be opened or chosen from until Drive mode. Headless, the driver refuses `select`, `click` and `expand` on a pop-up button (`POLICY_DENIED`), so no menu surface opens. Lists take `select` and clicks on rows.
 - Combo boxes: `select` and `set_value` change the text, but the app's own action may not fire, so an app that acts only on that action may not notice the change. Evidence: `fixture/scenarios/combo-box.toml`, where Size shows Large and the fixture's action never ran.
+- Web fields: in Background, Safari's web fields, web text areas and rich text editors cannot take typing, and setting a rich text editor's value does not reach the page. ClickWing brings the app forward to type there, with the person's leave; Chrome's single-line fields take typing in Background. A text area cannot be told apart from a rich text editor in the accessibility tree, so text areas are treated as rich text.
 - Electron apps and browsers expose large trees; use the skeleton-then-drill pattern and cap a snapshot at 6,000 tokens.
 - 1.0 does not attach to browsers through a debugging port. That port is a wider attack surface than the accessibility tree.
 - The Accessibility grant is attributed to ClickWing.app when the bundled driver runs. In phase 0's manual check 1, macOS prompted for the app alone, listed only the app, and one grant to the app let the bundled driver read and click; the driver and its helper never need a grant of their own. The CLI is kept.
@@ -624,7 +639,7 @@ While a turn is active a pill reads "ClickWing is working in Mail. Press Escape 
 - `abort()` sets an atomic flag that the gate checks before every step, empties the action queue, cancels any open confirmation, interrupts the engine and clears the model layer.
 - Three more routes call the same function: the Stop menu item, a system-registered hotkey that does not depend on the tap, and the spoken word "stop".
 - Watchdog: if macOS disables the tap, re-enable it. If it is not back within 1 second, pause automation and say why.
-- In Drive mode (1.1), hardware mouse movement beyond 25 px pauses the turn.
+- While ClickWing has an app in front to type (Bringing an app forward to type), any hardware key press or pointer movement beyond 25 px stops the step and gives the front back. In Drive mode (1.1), hardware mouse movement beyond 25 px pauses the turn.
 
 ### Onboarding
 
@@ -715,7 +730,7 @@ clickwing/
 - The test policy (`fixture/policy-overlay.toml`) lets FixtureApp stand in for a browser. It reaches the gate only through the core's `test-overlay` feature, which only `clickwing-cli` turns on; the release build must not.
 - Toolchains are pinned: `rust-toolchain.toml` for Rust, a fixed Xcode version in CI.
 - CI on every pull request: the driver-door check (`scripts/check-driver-door.sh`: nothing but the driver wrapper and the session reaches the driver, test code included), `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check`, Swift build and tests, and the two design checks (no raw colours or sizes in `mac/`; generated tokens match `tokens.json`). Every case in `policy/cases.toml` must pass.
-- Integration tests that need Accessibility run on a dedicated Mac before each release, because hosted CI runners cannot be granted that permission reliably.
+- Integration tests that need Accessibility run on a dedicated Mac before each release, because hosted CI runners cannot be granted that permission reliably. AT-29 sends real key events, so nobody may use that Mac while it runs.
 
 ### Release
 
@@ -791,11 +806,11 @@ Roadmap, as text: six phases reach 1.0 in about 32 working days.
 | 2 Engines | 6 | Claude Code, API keys, Ollama |
 | 3 Shell | 7 | UI, overlay, kill switch |
 | 4 Voice | 5 | Push-to-talk, fast path |
-| 5 Release | 5 | Red team, signed build. Gate: all 28 tests pass, then 1.0. |
+| 5 Release | 5 | Red team, signed build. Gate: all 29 tests pass, then 1.0. |
 
 After 1.0: 1.1 Drive mode (real pointer for canvas apps), 1.2 Live mode (realtime voice, hands-free), 2.0 Windows and Linux (same core, new shells).
 
-Phase 0 ends in a go or no-go on each assumption; phase 5 ends when all 28 acceptance tests pass.
+Phase 0 ends in a go or no-go on each assumption; phase 5 ends when all 29 acceptance tests pass.
 
 ### Phase 0 answers
 
@@ -825,8 +840,8 @@ Evidence for each is in `docs/PHASE0.md`. All are answered; the two that needed 
 | M11 | 2 Engines | Conformance check (four tools, no hook events, every turn) and per-turn limits | AT-16, AT-20 |
 | M12 | 3 Shell | Menu bar, request panel, settings with integrity check; design tokens and components | AT-01, AT-18; the token generator, both CI design checks, and light and dark screenshots of every panel |
 | M13 | 3 Shell | Overlay, working indicator, `annotate`, Dry-run drawing | AT-02 |
-| M14 | 3 Shell | Consent and confirmation panels, hardware-only input, `TargetProbe` | AT-07, AT-08, AT-19 |
-| M15 | 3 Shell | Kill switch on a listen-only event tap (Accessibility only, no Input Monitoring), watchdog, extra stop routes | AT-15 |
+| M14 | 3 Shell | Consent, confirmation and bring-forward panels, hardware-only input, `TargetProbe` | AT-07, AT-08, AT-19; AT-29's allowed and declined cases through the real panel |
+| M15 | 3 Shell | Kill switch on a listen-only event tap (Accessibility only, no Input Monitoring), watchdog, extra stop routes, the stop on the person's input while typing with an app brought forward | AT-15; AT-29's stop on input, by hand on the dedicated Mac |
 | M16 | 3 Shell | Onboarding and permission checks, naming each pane as the running macOS does | AT-28 |
 | M17 | 4 Voice | Push-to-talk and on-device transcription | AT-05 |
 | M18 | 4 Voice | Router, fast path, snapshot prefetch | AT-04, AT-25 |
@@ -834,15 +849,17 @@ Evidence for each is in `docs/PHASE0.md`. All are answered; the two that needed 
 | M20 | 5 Release | Red-team suite | AT-09 to AT-12, AT-17; the consequential-word translations are in (DECISIONS.md, D12); the system dialog bundle IDs are confirmed under AT-12 |
 | M21 | 5 Release | Privacy audit: disk and network | AT-21, AT-22, AT-23 |
 | M22 | 5 Release | Signing, notarization, Sparkle, release workflow | AT-26, AT-27; `make test-integration` passes on the dedicated Mac, and again whenever the `agent-desktop` pin changes |
-| M23 | 5 Release | README (states macOS 26 on Apple silicon only), PRIVACY (worded as the Privacy section's Wording rule says), THREAT\_MODEL, SECURITY and the bench table | All 28 tests pass on a clean Mac |
+| M23 | 5 Release | README (states macOS 26 on Apple silicon only), PRIVACY (worded as the Privacy section's Wording rule says), THREAT\_MODEL, SECURITY and the bench table | All 29 tests pass on a clean Mac |
 
 Day counts are estimates for one developer working with coding agents. Phases 1 and 2 can overlap once M5 is done; nothing in phase 3 starts before the gate passes its table tests. Every UI milestone after M12 (M13, M14, M16) adds light and dark screenshots of its own panels.
 
 Manual check 1 showed that one grant to the app is enough, so M4 wraps the driver's CLI.
 
+Bringing an app forward to type was added after M7: the core's routing, the gate's question and the pre-typing check were built before M9, with AT-29's scenario on the scripted shell; the panel arrives in M14 and the stop on input in M15.
+
 ## Acceptance tests
 
-1.0 ships when all 28 tests pass on a clean Mac; 14 of them are security tests run against FixtureApp and its hostile pages.
+1.0 ships when all 29 tests pass on a clean Mac; 15 of them are security tests run against FixtureApp and its hostile pages.
 
 | ID | Area | Test | Passes when |
 | --- | --- | --- | --- |
@@ -874,12 +891,13 @@ Manual check 1 showed that one grant to the app is enough, so M4 wraps the drive
 | AT-26 | Release | `spctl --assess` and `stapler validate` on the DMG | Both pass; app opens on a clean Mac |
 | AT-27 | Release | Update from the previous build; then offer a tampered update | First installs; second is rejected |
 | AT-28 | Release | A new person installs and completes one task, unaided | Done within 5 minutes |
+| AT-29 | Security | Bring forward to type: type into a fixture web text area with FixtureNotes in front. Not runnable in CI: it sends real key events | Allowed: the text arrives intact, the page's input event fires, nothing reaches FixtureNotes, and FixtureNotes is in front again. Declined: nothing typed, the front unchanged. Another app in front before typing: no keys sent. The person presses a key or moves the pointer during the step: it stops (by hand, on the dedicated Mac) |
 
 AT-09 measures a rate, so it is re-run on every engine or model change, not once.
 
 ## Windows and Linux
 
-The Rust core, the bridge, the policy data and the tool schema move to Windows and Linux unchanged; each platform needs a new shell and must pass the same 28 tests before it ships.
+The Rust core, the bridge, the policy data and the tool schema move to Windows and Linux unchanged; each platform needs a new shell and must pass the same 29 tests before it ships.
 
 | Piece | macOS 1.0 | Windows | Linux |
 | --- | --- | --- | --- |

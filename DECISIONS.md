@@ -170,3 +170,25 @@ The maintainer asked for two safety fixes ahead of any spec change, after browse
 - **`focus` on web content in Safari is refused:** `invalid`, note `focus_web`. It brings Safari to the front (D14's follow-up). Matched on bundle IDs starting `com.apple.Safari`, so Safari Technology Preview counts.
 - **The note is not in the tool result yet.** `StepResult::note` is internal; the model sees results from M9, and the field reaches the contract only with a spec change.
 - **Scenarios:** `rich-text` (three refusals, nothing set, no input event) and `focus-guard`. On macOS 26 the fixture cannot take the front itself: its own activation, `open -b` of itself and the driver's `launch` were all refused while another app was active. So the scripted shell brings FixtureApp forward during the step, the way Safari does, and the core must give the front back. The runner now fails any step after which the frontmost app changed, or whose note is not the one expected. Safari's `focus_web` refusal is checked by a unit test only: the scenarios drive the fixture, not Safari.
+
+## D18. Bringing an app forward to type, in 1.0 (2026-12-15)
+
+The maintainer adopted it after the trial reported with D17. The spec now has it under Policy gate ("Bringing an app forward to type"), the commands list, Modes, Known limits, Kill switch, threat T16, M14, M15 and AT-29.
+
+What the trial found, on the pinned driver, in Safari and an isolated Chrome, on a text field, a text area and a contenteditable editor, with FixtureApp in front as the person's app:
+
+- Text arrived intact in every field of both browsers: accented Latin, Japanese, Hindi, an emoji with a skin-tone modifier, and 218 mixed characters. The one difference: an editor turns a trailing space into a no-break space, as it does for a person.
+- Typed in one call, the page got one `input` event; one key at a time (`--interval-ms`), one per character. In about 80 trials no key reached the app that was in front before.
+- Time: about 670 ms (550 to 920) to bring the browser forward, 120 to 540 ms to type a whole text of any length tried, 60 to 210 ms to give the front back. One key at a time cost 15 to 19 ms a character.
+- The driver's `focus-window` brought Chrome forward but not Safari ("Application did not become frontmost"). Launch Services brought Safari forward, so the shell activates apps, not the driver. This needs checking again from the menu bar app in M12, under macOS's activation rules.
+- One key at a time lost line breaks in Chrome's text area and editor and pressed Return in a single-line field. Typed in one call, a line break arrived as a line break in text areas and editors, and as a space in a single-line field. The line-break rule stays as it is.
+
+How it is built now (core and scripted shell; the panel is M14, the stop on input M15):
+
+- **Routing is the core's.** A `type` step on web content goes forward when the app is Safari or `TargetProbe` reports an `AXTextArea` (`Shell::is_rich_text`). Everything else is typed in Background as before. Single-line fields in other WebKit apps, such as FixtureApp's web view, stay in Background and still fail there (D14).
+- **The gate asks** (`Decision::AskForward`), after consent and before confirmation, once per app per turn (`Turn::forward_apps`). Declining is a denial.
+- **The shell brings the app forward** (`Shell::bring_forward`); the core then focuses the field. The pre-typing check is the shell's frontmost app plus the driver's `ready_to_type`: a fresh read shows the field focused and not secure, and `list-windows` shows its window as the key window. Then `act` re-reads the target as for any step and sends `type --headed --stdin`. If the check fails, nothing is typed and the step is `driver_error` with the code `NOT_READY`.
+- **The front is given back** by the focus guard (D17), which notes `brought_forward` instead of `focus_moved`. The shell restores the app; macOS brings back that app's own key window.
+- **AT-29's scenario** puts FixtureNotes in front, types into the fixture's rich text editor through the scripted shell, and checks the declined case, the text and its input event, a stolen front before typing (nothing sent) and that nothing reached FixtureNotes. The runner now gives the front back to whatever app had it before each scenario. The stop on input is manual (M15).
+- **Not yet decided:** `type` into a Chrome single-line field still fails headless (D14); `set_value` works there and the page hears it.
+- **Open for M15:** the focus guard cannot yet tell a step's front change from the person's own. Running the scenarios while someone used the Mac, the guard put back an app the person had just switched away from. The tap that stops a bring-forward step on hardware input should also tell the guard to leave a change the person made. Until then the scenarios, like AT-29, need the Mac to themselves.

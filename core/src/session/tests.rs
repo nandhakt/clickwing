@@ -10,6 +10,7 @@ struct Scripted {
     confirm: bool,
     asked: Vec<String>,
     rich: bool,
+    forward: bool,
     /// Frontmost answers still to give, then "test.editor".
     fronts: RefCell<Vec<&'static str>>,
 }
@@ -41,6 +42,14 @@ impl Shell for Scripted {
     fn is_rich_text(&self, _: &str, _: &Facts) -> bool {
         self.rich
     }
+    fn allow_forward(&mut self, app: &str) -> bool {
+        self.asked.push(format!("forward {app}"));
+        self.forward
+    }
+    fn bring_forward(&mut self, app: &str, _: &Facts) -> bool {
+        self.asked.push(format!("bring {app}"));
+        true
+    }
     fn frontmost(&self) -> Option<String> {
         Some(
             self.fronts
@@ -55,12 +64,13 @@ impl Shell for Scripted {
 /// A stub driver: one window with Save, a sheet holding Send, and a web page holding a
 /// Message field. Actions are recorded.
 fn session(dir: &std::path::Path) -> Session<Scripted> {
-    let tree = r#"{"role":"window","children":[{"role":"button","name":"Save","ref_id":"@s1:e1"},{"role":"sheet","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]},{"role":"webarea","children":[{"role":"textfield","name":"Message","ref_id":"@s1:e3"}]}]}"#;
+    let tree = r#"{"role":"window","children":[{"role":"button","name":"Save","ref_id":"@s1:e1"},{"role":"sheet","children":[{"role":"button","name":"Send","ref_id":"@s1:e2"}]},{"role":"webarea","children":[{"role":"textfield","name":"Message","ref_id":"@s1:e3","states":["focused"]}]}]}"#;
     let script = format!(
         "#!/bin/sh\ncase \"$1\" in\n\
          version) echo '{{\"ok\":true,\"data\":{{\"version\":\"{}\"}}}}' ;;\n\
          status) echo '{{\"ok\":true,\"data\":{{\"permissions\":{{\"accessibility\":{{\"state\":\"granted\"}}}}}}}}' ;;\n\
          snapshot) echo '{{\"ok\":true,\"data\":{{\"snapshot_id\":\"s1\",\"window\":{{\"id\":\"w-1\",\"title\":\"Main\"}},\"complete\":true,\"tree\":{tree}}}}}' ;;\n\
+         list-windows) echo '{{\"ok\":true,\"data\":[{{\"id\":\"w-1\",\"is_focused\":true}}]}}' ;;\n\
          *) echo \"$@\" >> \"$0.calls\"; echo '{{\"ok\":true,\"data\":{{}}}}' ;;\nesac\n",
         pinned_version()
     );
@@ -73,6 +83,7 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
         confirm: false,
         asked: vec![],
         rich: false,
+        forward: false,
         fronts: RefCell::new(vec![]),
     };
     let s = Session::new(
@@ -218,5 +229,72 @@ fn rich_text_safari_focus_and_a_stolen_front_are_handled() {
         (vec![("invalid", 0)], vec![Some("focus_web")])
     );
     assert_eq!(calls(), before);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn typing_that_needs_the_front_is_asked_checked_and_given_back() {
+    let dir = std::env::temp_dir().join(format!("clickwing-forward-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let mut s = session(&dir);
+    let calls = || fs::read_to_string(dir.join("stub.calls")).unwrap_or_default();
+    let typing = || Request {
+        op: Some(Op::Type),
+        target: Some("@s1:e3".into()),
+        text: Some("hi".into()),
+        ..Request::default()
+    };
+    let notes = |r: &ActResult| r.results.iter().map(|x| x.note).collect::<Vec<_>>();
+    s.begin_turn();
+    s.observe("Fixture", None).unwrap();
+    s.shell.rich = true; // a web text area: Background mode cannot type there
+
+    // Declined: nothing is sent, and it counts as a denial.
+    let r = s.act(&[typing()]);
+    assert_eq!(statuses(&r), [("denied_by_user", 0)]);
+    assert_eq!(s.shell.asked.last().unwrap(), "forward Fixture");
+    assert_eq!(calls(), "");
+
+    // Allowed: brought forward, focused, checked, typed with real keys, front given back.
+    // Frontmost answers, popped from the end: before the step, the check, after the step.
+    s.shell.forward = true;
+    s.shell.fronts = RefCell::new(vec!["test.fixture", "test.fixture", "test.editor"]);
+    let r = s.act(&[typing()]);
+    assert_eq!(
+        (statuses(&r), notes(&r)),
+        (vec![("executed", 2)], vec![Some("brought_forward")])
+    );
+    assert_eq!(calls(), "focus @s1:e3\ntype @s1:e3 --headed --stdin\n");
+    let asked = &s.shell.asked[s.shell.asked.len() - 3..];
+    assert_eq!(
+        asked,
+        ["forward Fixture", "bring Fixture", "activate test.editor"]
+    );
+
+    // Asked once per app per turn. If another app is in front at the check, no keys go.
+    s.shell.fronts = RefCell::new(vec!["test.editor", "test.editor", "test.editor"]);
+    let before = calls();
+    let r = s.act(&[typing()]);
+    assert_eq!(statuses(&r), [("driver_error", 2)]);
+    assert_eq!(r.results[0].error.as_deref(), Some("NOT_READY"));
+    assert_eq!(
+        calls(),
+        before + "focus @s1:e3\n",
+        "focused, but nothing typed"
+    );
+    assert_eq!(
+        s.shell
+            .asked
+            .iter()
+            .filter(|a| a.starts_with("forward"))
+            .count(),
+        2
+    );
+
+    // A new turn asks again.
+    s.begin_turn();
+    s.observe("Fixture", None).unwrap();
+    s.shell.forward = false;
+    assert_eq!(statuses(&s.act(&[typing()])), [("denied_by_user", 0)]);
     fs::remove_dir_all(dir).unwrap();
 }

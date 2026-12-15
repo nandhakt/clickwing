@@ -32,6 +32,12 @@ pub trait Shell {
     fn is_rich_text(&self, app: &str, facts: &Facts) -> bool;
     /// Bundle ID of the frontmost app.
     fn frontmost(&self) -> Option<String>;
+    /// The panel: "ClickWing needs to bring <app> to the front to type here. Allow for this
+    /// turn?" False when declined.
+    fn allow_forward(&mut self, app: &str) -> bool;
+    /// Bring the app to the front and raise the window holding this element. Never the
+    /// driver: the shell activates. False if it could not.
+    fn bring_forward(&mut self, app: &str, facts: &Facts) -> bool;
 }
 
 /// One step as the tool contract's `act` gives it, already validated against the schema.
@@ -81,9 +87,9 @@ pub struct StepResult {
     pub confirmed: bool,
     /// The driver's error code for `driver_error`, such as `TIMEOUT`.
     pub error: Option<String>,
-    /// Why a step was refused as invalid (`rich_text`, `focus_web`), or `focus_moved` when
-    /// the step took the front and the core gave it back. Not yet in the tool result:
-    /// DECISIONS.md, D17.
+    /// Why a step was refused as invalid (`rich_text`, `focus_web`); `focus_moved` when the
+    /// step took the front and the core gave it back; `brought_forward` when it typed with
+    /// the app in front. Not in the tool result: DECISIONS.md, D17 and D18.
     pub note: Option<&'static str>,
 }
 
@@ -225,9 +231,12 @@ impl<S: Shell> Session<S> {
             }
             (None, _) => self.app_target(&app),
         };
-        let Some(target) = target else {
+        let Some(mut target) = target else {
             return (plain(Status::Invalid), None, Some(app));
         };
+        let facts = r.target.as_deref().and_then(|t| self.driver.facts(t));
+        target.forward = op == Op::Type
+            && facts.is_some_and(|(_, f)| self.background_cannot_type(&app, f, &target.bundle_id));
         if let Some(note) = self.unworkable(op, &app, r.target.as_deref(), &target.bundle_id) {
             let refused = StepResult {
                 note: Some(note),
@@ -250,6 +259,9 @@ impl<S: Shell> Session<S> {
             .then(|| self.shell.frontmost())
             .flatten();
         let outcome = match step {
+            Some(Step::Type { target: t, text }) if target.forward => {
+                self.type_forward(&app, &t, &text, &target.bundle_id)
+            }
             Some(s) => self.driver.act(&s),
             None if self.shell.activate(&target.bundle_id) => Ok(()),
             None => Err(DriverError::Failed {
@@ -257,7 +269,7 @@ impl<S: Shell> Session<S> {
                 message: "could not bring the app forward".into(),
             }),
         };
-        let note = front.and_then(|f| self.give_back_front(f, op));
+        let note = front.and_then(|f| self.give_back_front(f, op, target.forward));
         let done = |status, error| StepResult {
             status,
             tier,
@@ -294,18 +306,60 @@ impl<S: Shell> Session<S> {
         }
     }
 
-    /// If a step moved another app to the front, puts the one that was there back and logs it.
-    fn give_back_front(&mut self, was: String, op: Op) -> Option<&'static str> {
+    /// Web text that cannot take typing in Background mode: any web field in Safari, and a
+    /// web text area or rich text editor anywhere. A single-line field in Chrome can.
+    fn background_cannot_type(&self, app: &str, f: &Facts, bundle: &str) -> bool {
+        f.in_web && (bundle.starts_with("com.apple.Safari") || self.shell.is_rich_text(app, f))
+    }
+
+    /// Bring forward to type, once the person allowed it. Keys are sent only if the
+    /// pre-typing check passes right before; the caller gives the front back either way.
+    fn type_forward(
+        &mut self,
+        app: &str,
+        target: &str,
+        text: &str,
+        bundle: &str,
+    ) -> Result<(), DriverError> {
+        let not = |code: &str, message: &str| DriverError::Failed {
+            code: code.into(),
+            message: message.into(),
+        };
+        let facts = self.driver.facts(target).map(|(_, f)| f.clone());
+        let facts = facts.ok_or(DriverError::Stale { fresh: None })?;
+        if !self.shell.bring_forward(app, &facts) {
+            return Err(not("FORWARD", "could not bring the app forward"));
+        }
+        self.driver.act(&Step::Focus(target.into()))?;
+        // The app is in front, its window is the key window and the field has focus. The
+        // re-read inside `act` then checks the target itself just before the keys go.
+        if self.shell.frontmost().as_deref() != Some(bundle) || !self.driver.ready_to_type(target) {
+            return Err(not("NOT_READY", "the field was not ready for keys"));
+        }
+        let step = Step::TypeForward {
+            target: target.into(),
+            text: text.into(),
+        };
+        self.driver.act(&step)
+    }
+
+    /// If a step moved another app to the front, puts the one that was there back and logs
+    /// it. After bringing forward to type, that is expected.
+    fn give_back_front(&mut self, was: String, op: Op, forward: bool) -> Option<&'static str> {
         let now = self.shell.frontmost();
         if now.as_deref() == Some(was.as_str()) {
-            return None;
+            return forward.then_some("brought_forward");
         }
         let restored = self.shell.activate(&was);
-        self.driver.log(
-            serde_json::json!({ "event": "focus_moved", "op": format!("{op:?}"),
-            "front_was": was, "front_became": now, "restored": restored }),
-        );
-        Some("focus_moved")
+        let event = if forward {
+            "brought_forward"
+        } else {
+            "focus_moved"
+        };
+        self.driver
+            .log(serde_json::json!({ "event": event, "op": format!("{op:?}"),
+            "front_was": was, "front_became": now, "restored": restored }));
+        Some(event)
     }
 
     /// The gate, with consent and confirmation asked through the shell.
@@ -338,6 +392,12 @@ impl<S: Shell> Session<S> {
                     }
                     let id = (t.bundle_id.clone(), t.team_id.clone());
                     self.settings.allowed.push(id);
+                }
+                Decision::AskForward => {
+                    if !self.shell.allow_forward(&t.app_name) {
+                        return Err(self.denied(0, None));
+                    }
+                    self.turn.forward_apps.push(t.bundle_id.clone());
                 }
                 Decision::Allow { tier } => return Ok((tier, None, false)),
                 Decision::Confirm { rule, sentence } => {

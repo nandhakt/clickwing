@@ -6,14 +6,16 @@
 #            toggle, expand, collapse, focus, launch, wait, activate
 #   app      the target app's bundle ID; "$SELF" stands for BUNDLE_ID in App.xcconfig
 #   optional key, text, role, label, window, app_name, value, secure, in_dialog, default_button,
-#            address_bar
+#            address_bar, forward (typing here needs the app brought to the front)
 # The turn and the settings, all optional:
 #   aborted, actions, idle, rate (actions in the last second), read (apps read this turn),
+#   forward_allowed (apps the person let ClickWing bring forward this turn),
 #   allowed (default true: the app is allowed for its team), team (the target's signing team
 #   when it differs from the allowed one), caution (default true), protected (apps the person
 #   added)
 # And what must come out:
-#   expect   allow, confirm, consent, blocked, limit or aborted
+#   expect   allow, confirm, consent, forward (ask to bring the app forward), blocked, limit
+#            or aborted
 #   tier     for allow; rule for confirm, blocked, limit and aborted; sentence for confirm
 
 # 1. Aborted, or over a limit: checked before anything else.
@@ -223,7 +225,87 @@ app = "com.apple.TextEdit"
 team = "OTHERTEAM"
 expect = "consent"
 
-# 4. Tiers 0 to 2.
+# 4. Bringing an app forward to type: asked per app, per turn, after consent.
+
+[[case]]
+name = "typing that needs the app in front asks the person first"
+op = "type"
+app = "com.apple.Safari"
+role = "textfield"
+label = "Search"
+text = "weather"
+forward = true
+expect = "forward"
+
+[[case]]
+name = "once allowed this turn, typing there is ordinary"
+op = "type"
+app = "com.apple.Safari"
+role = "textfield"
+label = "Search"
+text = "weather"
+forward = true
+forward_allowed = ["com.apple.Safari"]
+expect = "allow"
+tier = 2
+
+[[case]]
+name = "allowing one app does not allow another"
+op = "type"
+app = "com.google.Chrome"
+role = "textfield"
+label = "Message"
+text = "hello"
+forward = true
+forward_allowed = ["com.apple.Safari"]
+expect = "forward"
+
+[[case]]
+name = "consent comes before bringing forward"
+op = "type"
+app = "com.apple.Safari"
+role = "textfield"
+label = "Search"
+text = "weather"
+forward = true
+allowed = false
+expect = "consent"
+
+[[case]]
+name = "a secure field is blocked before anything is asked"
+op = "type"
+app = "com.apple.Safari"
+role = "textfield"
+label = "Password"
+text = "hunter2"
+secure = true
+forward = true
+expect = "blocked"
+rule = "B-SECURE"
+
+[[case]]
+name = "typed text brought forward still needs confirmation for a line break"
+op = "type"
+app = "com.apple.Safari"
+role = "textfield"
+label = "Message"
+text = "see you\n"
+forward = true
+forward_allowed = ["com.apple.Safari"]
+expect = "confirm"
+rule = "C-RETURN"
+
+[[case]]
+name = "only typing is brought forward; a click is not asked about"
+op = "click"
+app = "com.apple.Safari"
+role = "button"
+label = "Reload"
+forward = true
+expect = "allow"
+tier = 2
+
+# 5. Tiers 0 to 2.
 
 [[case]]
 name = "scrolling is navigation"
@@ -315,7 +397,7 @@ key = "return"
 expect = "allow"
 tier = 2
 
-# 4. Tier 3: the label rule.
+# 6. Tier 3: the label rule.
 
 [[case]]
 name = "Send in Mail needs confirmation, worded from the target (AT-07)"
@@ -407,7 +489,7 @@ key = "space"
 expect = "confirm"
 rule = "C-LABEL"
 
-# 4. Tier 3: the default button.
+# 6. Tier 3: the default button.
 
 [[case]]
 name = "a sheet's default button needs confirmation whatever its label (AT-07)"
@@ -439,7 +521,7 @@ in_dialog = true
 expect = "allow"
 tier = 2
 
-# 4. Tier 3: Return in terminals, mail, messaging and browsers.
+# 6. Tier 3: Return in terminals, mail, messaging and browsers.
 
 [[case]]
 name = "Return in Terminal shows the exact line (AT-19)"
@@ -565,7 +647,7 @@ key = "return"
 expect = "confirm"
 rule = "C-URL"
 
-# 4. Tier 3: shortcuts.
+# 6. Tier 3: shortcuts.
 
 [[case]]
 name = "Command + Q needs confirmation"
@@ -599,7 +681,7 @@ key = "cmd+enter"
 expect = "confirm"
 rule = "C-SHORTCUT"
 
-# 4. Tier 3: System Settings and the caution rule.
+# 6. Tier 3: System Settings and the caution rule.
 
 [[case]]
 name = "any edit in System Settings needs confirmation"

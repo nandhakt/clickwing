@@ -16,11 +16,13 @@ const FIELDS: &[&str] = &[
     "in_dialog",
     "default_button",
     "address_bar",
+    "forward",
     "aborted",
     "actions",
     "idle",
     "rate",
     "read",
+    "forward_allowed",
     "allowed",
     "team",
     "caution",
@@ -97,6 +99,7 @@ fn run(c: &Table) -> Result<(), String> {
         default_button: flag("default_button", false),
         address_bar: flag("address_bar", false),
         value: text("value"),
+        forward: flag("forward", false),
     };
     let turn = Turn {
         aborted: flag("aborted", false),
@@ -104,6 +107,7 @@ fn run(c: &Table) -> Result<(), String> {
         idle_secs: n("idle"),
         actions_last_second: n("rate"),
         read_apps: list("read"),
+        forward_apps: list("forward_allowed"),
     };
     let allowed = if flag("allowed", true) {
         vec![(app, "TEAM".to_string())]
@@ -127,6 +131,7 @@ fn run(c: &Table) -> Result<(), String> {
             text("rule").as_deref() == Some(rule.as_str()) && same("sentence", sentence)
         }
         ("consent", Decision::AskConsent) => true,
+        ("forward", Decision::AskForward) => true,
         (want, Decision::Refuse { status, rule }) => {
             let status = match status {
                 Refusal::Aborted => "aborted",

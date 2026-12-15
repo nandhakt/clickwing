@@ -6,7 +6,7 @@ ClickWing is a free, MIT-licensed macOS menu bar app that operates desktop apps 
 
 ## Read first
 
-- **The spec is the source of truth:** `specs/ClickWing build spec.md`. It has the architecture, the 22 milestones and the 28 acceptance tests. Do not restate it here; change it there.
+- **The spec is the source of truth:** `specs/ClickWing build spec.md`. It has the architecture, the 22 milestones and the 29 acceptance tests. Do not restate it here; change it there.
 - **What phase 0 found:** `docs/PHASE0.md`. Real flags, message shapes, timings and the reasons behind several spec rules.
 - **Where the code departs from the spec:** `DECISIONS.md`.
 - **The UI rules:** `design/replacekit/DESIGN.md`. The values are in `tokens.json` beside it.
@@ -80,7 +80,7 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | Command | Does |
 | --- | --- |
 | `make test` | Everything CI runs: secret scan, the driver-door check, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` |
-| `make test-integration` | Builds FixtureApp, runs every ignored test (the ones that need Accessibility, AT-06 among them), then every scenario in `fixture/scenarios/`. Needs Accessibility for the app running it, `SIGN_ID` set to the hash of a codesigning identity with a team (for AT-14), no FixtureApp already open, and the pinned driver unpacked in `build/agent-desktop/<version>/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`). Must pass on the dedicated Mac before a release and whenever the pin changes |
+| `make test-integration` | Builds FixtureApp, runs every ignored test (the ones that need Accessibility, AT-06 among them), then every scenario in `fixture/scenarios/`. Sends real key events (AT-29), so nobody may use the Mac while it runs. Needs Accessibility for the app running it, `SIGN_ID` set to the hash of a codesigning identity with a team (for AT-14), no FixtureApp already open, and the pinned driver unpacked in `build/agent-desktop/<version>/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`). Must pass on the dedicated Mac before a release and whenever the pin changes |
 | `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app`, `build/FixtureNotes.app` and `build/TargetProbe` |
 
 `make dev` and `make bench` arrive with the milestones that give them something to run (M12, M18). A test that needs Accessibility is marked `#[ignore]` with its reason, so `make test` and CI skip it and `make test-integration` runs it.
@@ -93,10 +93,10 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | M3 Repository skeleton, CI, rule files | Done |
 | M4 Driver wrapper | Done. AT-06 passes on the build Mac |
 | M5 Policy gate | Done. All cases in `policy/cases.toml` pass |
-| M6 FixtureApp, hostile pages, integration runner | Done. `make test-integration` runs: 16 scenarios pass, AT-17 included |
+| M6 FixtureApp, hostile pages, integration runner | Done. `make test-integration` runs: 17 scenarios pass, AT-17 and AT-29 included |
 | M7 MCP bridge and authenticated socket | Done. AT-14 passes on the build Mac. CodeQL default setup is on; Swift is not scanned until M12 (`DECISIONS.md`, D16) |
-| After M7 | Rich text refusal and the front-app guard (`DECISIONS.md`, D17). The "bring forward to type" test is with the maintainer |
-| M9 to M23 | Not started; M9 waits for the maintainer's decision on typing in browsers. M8 was removed with Codex |
+| After M7 | Rich text refusal and the front-app guard (D17). Bringing an app forward to type: the core's routing, gate question and pre-typing check, with AT-29's scenario (D18); the panel is M14, the stop on input M15 |
+| M9 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 

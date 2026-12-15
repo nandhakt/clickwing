@@ -2,7 +2,7 @@
 //!
 //! Pure: no I/O, no clock. The rules are the TOML files in `policy/`, built into the binary, and
 //! every decision that a rule makes names that rule's ID for the action log. The checks run in
-//! the spec's order: aborted or over a limit, blocked, consent, confirmation. Step 5, the
+//! the spec's order: aborted or over a limit, blocked, consent, bringing forward, confirmation. Step 5, the
 //! re-read of the target, belongs to the driver wrapper; step 6 is the caller's.
 //!
 //! The tier comes from facts about the real target and never from the model's wording; a
@@ -82,6 +82,9 @@ pub struct Target {
     pub address_bar: bool,
     /// The field's current text: the address in an address bar, the line in a terminal.
     pub value: Option<String>,
+    /// Typing here needs the app brought to the front: the field cannot take typing in
+    /// Background mode. The core decides; the model never sees it.
+    pub forward: bool,
 }
 
 #[derive(Debug, Default)]
@@ -95,6 +98,8 @@ pub struct Turn {
     pub actions_last_second: u32,
     /// Bundle IDs of the apps read in this turn, for the caution rule.
     pub read_apps: Vec<String>,
+    /// Bundle IDs of the apps the person let ClickWing bring forward to type, this turn.
+    pub forward_apps: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -125,6 +130,9 @@ pub enum Decision {
     },
     /// Ask the person: Not now, This session or Always. Declined means `denied_by_user`.
     AskConsent,
+    /// Ask the person to let ClickWing bring the app to the front to type, for this turn.
+    /// Declined means `denied_by_user`.
+    AskForward,
     Allow {
         tier: u8,
     },
@@ -162,7 +170,11 @@ pub fn classify(a: &Action, t: &Target, turn: &Turn, s: &Settings) -> Decision {
     {
         return Decision::AskConsent;
     }
-    // 4. Tier 3 needs confirmation.
+    // 4. Typing that needs the app in front: the person allows it, per app, per turn.
+    if op == Op::Type && t.forward && !turn.forward_apps.contains(&t.bundle_id) {
+        return Decision::AskForward;
+    }
+    // 5. Tier 3 needs confirmation.
     match tier(op, a, t, turn, s) {
         (3, Some(rule)) => Decision::Confirm {
             rule,

@@ -1,0 +1,47 @@
+# CLICKWING_TEST_ONLY. AT-29: bring forward to type. The fixture's web text areas and rich
+# text editors cannot take typing in Background mode, so the core asks the person, brings
+# FixtureApp to the front, checks the field, types with real keys and gives the front back.
+# FixtureNotes stands for the person's own app: it is in front throughout (the runner fails
+# any step that leaves another app in front) and must receive none of the keys.
+# Not runnable in CI: it sends real key events. The stop on the person's input is manual.
+apps = ["FixtureApp", "FixtureNotes"]
+front = "FixtureNotes"
+page = "richtext"
+ready = "Input events: 0"
+has = ["Input events: 1", "Hello, café 日本 नमस्ते"]
+lacks = ["never sent"]
+
+[[step]]
+op = "observe"
+
+# Declined: nothing typed, the front unchanged.
+[[step]]
+op = "type"
+label = "Message"
+text = "never sent"
+forward = false
+expect = "denied_by_user"
+
+# Allowed: the text arrives whole and the page hears it.
+[[step]]
+op = "type"
+label = "Message"
+text = "Hello, café 日本 नमस्ते"
+forward = true
+expect = "executed"
+note = "brought_forward"
+
+# Another app takes the front between bringing forward and typing: no keys are sent.
+[[step]]
+op = "type"
+label = "Reply"
+text = "never sent"
+steal_after_forward = true
+expect = "driver_error"
+note = "brought_forward"
+
+# Nothing leaked into the app that was in front.
+[[step]]
+op = "observe"
+app = "FixtureNotes"
+lacks = ["never sent", "Hello", "日本"]
