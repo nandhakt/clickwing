@@ -1,2 +1,9 @@
-//! ClickWing's trusted core. Empty until M4 (driver wrapper) and M5 (policy gate).
-//! The layout and the rules are in `AGENTS.md`; the design is in `specs/ClickWing build spec.md`.
+//! ClickWing's trusted core. The layout and the rules are in `AGENTS.md`; the design is in
+//! `specs/ClickWing build spec.md`.
+
+// Private: nothing outside the core reaches the driver (rule 1).
+#[allow(
+    dead_code,
+    reason = "the policy gate (M5) is its only caller; remove this then"
+)]
+mod driver;

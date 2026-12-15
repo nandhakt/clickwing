@@ -1,0 +1,480 @@
+//! The wrapper round the pinned `agent-desktop` CLI (spec: Desktop control).
+//!
+//! - Every call runs with an empty environment and `AGENT_DESKTOP_HOME` set to ClickWing's
+//!   private folder (mode 0700), which `start` and `wipe` empty.
+//! - Text to type goes on stdin, never in process arguments. Values a model chooses go after
+//!   `=` or `--`, and refs are checked first, so none can be read as a flag.
+//! - `act` re-reads its target with `snapshot --root <ref>` before every step and refuses with
+//!   `Stale` if role, label, frame or window changed (gate step 5). Never `get`: it can answer
+//!   from the saved ref map, and phase 0 saw it report a relabelled button's old label.
+//! - Only refs from the newest snapshot of an app are accepted; the driver accepts old ones.
+//!
+//! Rule 1: this module is private to the core, and the policy gate (M5) is its only caller.
+
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+const LOCK: &str = include_str!("../../../third_party/agent-desktop.lock");
+const SLOW_SNAPSHOT_MS: u128 = 1_000;
+
+/// What the gate needs to know about one element, as the snapshot reported it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Facts {
+    pub role: String,
+    pub label: String,
+    /// x, y, width, height in screen points.
+    pub frame: Option<[f64; 4]>,
+    pub secure: bool,
+    /// The driver's window ID (`w-<n>`); one window belongs to one process.
+    pub window: String,
+}
+
+#[derive(Debug)]
+pub struct Snapshot {
+    pub id: String,
+    pub app: String,
+    pub complete: bool,
+    /// Screen content: goes to the model as untrusted data, never to a log.
+    pub tree: Value,
+}
+
+#[derive(Debug)]
+pub enum DriverError {
+    /// The target changed or is gone (status `stale`), with a fresh snapshot when one was taken.
+    Stale { fresh: Option<Snapshot> },
+    /// Several elements match; `error.details` goes back to the model.
+    Ambiguous { details: Value },
+    /// Anything else (status `driver_error`). Ends the batch.
+    Failed { code: String, message: String },
+}
+
+/// One step, as the tool contract's `act` ops name them. Refs are `@<snapshot_id>:e<n>`.
+#[derive(Debug)]
+pub enum Step {
+    Click(String),
+    DoubleClick(String),
+    RightClick(String),
+    Type {
+        target: String,
+        text: String,
+    },
+    SetValue {
+        target: String,
+        text: String,
+    },
+    Press {
+        app: String,
+        key: String,
+    },
+    Scroll {
+        target: String,
+        direction: String,
+    },
+    Select {
+        target: String,
+        option: String,
+    },
+    Toggle(String),
+    Expand(String),
+    Collapse(String),
+    Focus(String),
+    Launch(String),
+    FocusWindow(String),
+    /// Wait until `text` appears in the app, at most 5 seconds.
+    Wait {
+        app: String,
+        text: String,
+    },
+}
+
+impl Step {
+    fn target(&self) -> Option<&str> {
+        use Step::*;
+        match self {
+            Click(t) | DoubleClick(t) | RightClick(t) | Toggle(t) | Expand(t) | Collapse(t)
+            | Focus(t) => Some(t),
+            Type { target, .. }
+            | SetValue { target, .. }
+            | Scroll { target, .. }
+            | Select { target, .. } => Some(target),
+            Press { .. } | Launch(_) | FocusWindow(_) | Wait { .. } => None,
+        }
+    }
+
+    /// Arguments, and text for stdin. Never `launch --arg/--env/--cwd/--cdp`.
+    fn args(&self) -> (Vec<String>, Option<&str>) {
+        use Step::*;
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        match self {
+            Click(t) => (v(&["click", t]), None),
+            DoubleClick(t) => (v(&["double-click", t]), None),
+            RightClick(t) => (v(&["right-click", t]), None),
+            Toggle(t) => (v(&["toggle", t]), None),
+            Expand(t) => (v(&["expand", t]), None),
+            Collapse(t) => (v(&["collapse", t]), None),
+            Focus(t) => (v(&["focus", t]), None),
+            Type { target, text } => (v(&["type", target, "--stdin"]), Some(text)),
+            SetValue { target, text } => (v(&["set-value", target, "--stdin"]), Some(text)),
+            Scroll { target, direction } => (
+                v(&["scroll", target, &format!("--direction={direction}")]),
+                None,
+            ),
+            Select { target, option } => (v(&["select", target, "--", option]), None),
+            Press { app, key } => (v(&["press", &format!("--app={app}"), "--", key]), None),
+            Launch(app) => (v(&["launch", &format!("--app={app}")]), None),
+            FocusWindow(app) => (v(&["focus-window", &format!("--app={app}")]), None),
+            Wait { app, text } => (
+                v(&[
+                    "wait",
+                    &format!("--app={app}"),
+                    &format!("--text={text}"),
+                    "--timeout=5000",
+                ]),
+                None,
+            ),
+        }
+    }
+}
+
+struct Newest {
+    id: String,
+    app: String,
+    facts: HashMap<String, Facts>,
+}
+
+pub struct Driver {
+    bin: PathBuf,
+    home: PathBuf,
+    latency_log: PathBuf,
+    /// The newest snapshot per app.
+    newest: HashMap<String, Newest>,
+}
+
+impl Driver {
+    /// Makes `home` private and empty (the launch wipe covers a crash), then refuses to go on
+    /// unless the driver is the pinned version and Accessibility is granted.
+    pub fn start(bin: PathBuf, home: PathBuf, latency_log: PathBuf) -> Result<Self, DriverError> {
+        fs::create_dir_all(&home).map_err(io_failed)?;
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).map_err(io_failed)?;
+        let mut d = Driver {
+            bin,
+            home,
+            latency_log,
+            newest: HashMap::new(),
+        };
+        d.wipe()?;
+        let found = d.run(&["version"], None)?;
+        let pin = pinned_version();
+        if found["version"].as_str() != Some(pin) {
+            return Err(failed(
+                "VERSION_MISMATCH",
+                &format!("driver is not the pinned {pin}"),
+            ));
+        }
+        let status = d.run(&["status"], None)?;
+        if status["permissions"]["accessibility"]["state"] != "granted" {
+            return Err(failed("PERM_DENIED", "Accessibility is not granted"));
+        }
+        Ok(d)
+    }
+
+    /// Deletes everything in the driver's folder: after every turn, at quit and at launch.
+    pub fn wipe(&mut self) -> Result<(), DriverError> {
+        self.newest.clear();
+        for entry in fs::read_dir(&self.home).map_err(io_failed)? {
+            let entry = entry.map_err(io_failed)?;
+            let is_dir = entry.file_type().map_err(io_failed)?.is_dir(); // a link is not followed
+            let path = entry.path();
+            if is_dir {
+                fs::remove_dir_all(path)
+            } else {
+                fs::remove_file(path)
+            }
+            .map_err(io_failed)?;
+        }
+        Ok(())
+    }
+
+    /// Reads an app's tree, or the region under `root`, a ref from the app's newest snapshot.
+    pub fn snapshot(&mut self, app: &str, root: Option<&str>) -> Result<Snapshot, DriverError> {
+        if let Some(r) = root {
+            self.current(r)?;
+        }
+        let started = Instant::now();
+        let data = self.run(&snapshot_args(app, root), None)?;
+        let ms = started.elapsed().as_millis();
+        let (snap, facts) = read_snapshot(app, data)?;
+        if ms > SLOW_SNAPSHOT_MS {
+            self.log_slow(app, count_nodes(&snap.tree), ms);
+        }
+        match (root, self.newest.get_mut(app)) {
+            // A drill keeps the snapshot ID and replaces the refs below the root.
+            (Some(_), Some(n)) if n.id == snap.id => n.facts.extend(facts),
+            _ => {
+                let n = Newest {
+                    id: snap.id.clone(),
+                    app: app.to_string(),
+                    facts,
+                };
+                self.newest.insert(app.to_string(), n);
+            }
+        }
+        Ok(snap)
+    }
+
+    /// The facts recorded for a ref, if it is from its app's newest snapshot.
+    pub fn facts(&self, target: &str) -> Option<&Facts> {
+        self.current(target).ok().map(|(_, f)| f)
+    }
+
+    /// Runs one step after re-reading its target. A click is never retried: its result is
+    /// `delivered_unverified`, and the fresh tree after `act` is the only confirmation.
+    pub fn act(&mut self, step: &Step) -> Result<(), DriverError> {
+        let app = match step.target() {
+            Some(t) => Some(self.verify(t)?),
+            None => None,
+        };
+        let (args, stdin) = step.args();
+        match (self.run(&args, stdin), app) {
+            (Err(DriverError::Stale { .. }), Some(app)) => Err(self.stale(&app)),
+            (r, _) => r.map(|_| ()),
+        }
+    }
+
+    /// Gate step 5: a live read of the target, compared with what was classified.
+    /// Returns the target's app.
+    fn verify(&mut self, target: &str) -> Result<String, DriverError> {
+        let (app, known) = self
+            .current(target)
+            .map(|(a, f)| (a.to_string(), f.clone()))?;
+        // ponytail: a drill on a container also renews the refs below it; targets are controls.
+        let now = match self.run(&snapshot_args(&app, Some(target)), None) {
+            Ok(data) => read_snapshot(&app, data)?.1.remove(target),
+            Err(DriverError::Stale { .. }) => None,
+            Err(e) => return Err(e),
+        };
+        if now.as_ref() == Some(&known) {
+            Ok(app)
+        } else {
+            Err(self.stale(&app))
+        }
+    }
+
+    fn stale(&mut self, app: &str) -> DriverError {
+        DriverError::Stale {
+            fresh: self.snapshot(app, None).ok(),
+        }
+    }
+
+    /// The app and facts for a ref from its app's newest snapshot; any other ref is stale.
+    fn current(&self, target: &str) -> Result<(&str, &Facts), DriverError> {
+        if !is_ref(target) {
+            return Err(failed("INVALID_REF", "not a snapshot ref"));
+        }
+        let id = &target[1..target.find(':').unwrap_or(0)];
+        self.newest
+            .values()
+            .find(|n| n.id == id)
+            .and_then(|n| Some((n.app.as_str(), n.facts.get(target)?)))
+            .ok_or(DriverError::Stale { fresh: None })
+    }
+
+    /// One retry, and only when the driver says it is safe.
+    fn run<S: AsRef<OsStr>>(&self, args: &[S], stdin: Option<&str>) -> Result<Value, DriverError> {
+        match self.run_once(args, stdin) {
+            Err((_, true)) => self.run_once(args, stdin),
+            r => r,
+        }
+        .map_err(|(e, _)| e)
+    }
+
+    fn run_once<S: AsRef<OsStr>>(
+        &self,
+        args: &[S],
+        stdin: Option<&str>,
+    ) -> Result<Value, (DriverError, bool)> {
+        // ponytail: no timeout of our own; the driver bounds its reads at 3 to 5 s.
+        // Add one with the kill switch (M15) if a step is ever seen to hang.
+        let mut child = Command::new(&self.bin)
+            .args(args)
+            .env_clear()
+            .env("AGENT_DESKTOP_HOME", &self.home)
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| (io_failed(e), false))?;
+        if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            pipe.write_all(text.as_bytes())
+                .map_err(|e| (io_failed(e), false))?;
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| (io_failed(e), false))?;
+        let data = parse(&out.stdout)?;
+        if !out.status.success() {
+            return Err((failed("EXIT", "driver exited non-zero after ok"), false));
+        }
+        Ok(data)
+    }
+
+    /// One line in the latency log for a snapshot over 1 second: bundle ID, node count and
+    /// time, never screen content. A failed write never fails the step.
+    fn log_slow(&self, app: &str, nodes: usize, ms: u128) {
+        let apps = self.run(&["list-apps"], None).unwrap_or_default();
+        let bundle_id = find_app(&apps, app)
+            .next()
+            .and_then(|a| a["bundle_id"].as_str());
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let line = json!({ "ts": ts, "event": "slow_snapshot", "bundle_id": bundle_id,
+                           "nodes": nodes, "ms": ms as u64 });
+        let _ = append_private(&self.latency_log, &line.to_string());
+    }
+}
+
+fn snapshot_args(app: &str, root: Option<&str>) -> Vec<String> {
+    let mut a = vec![
+        "snapshot".into(),
+        format!("--app={app}"),
+        "-i".into(),
+        "--compact".into(),
+    ];
+    a.push("--include-bounds".into());
+    a.extend(root.map(|r| format!("--root={r}")));
+    a
+}
+
+/// The envelope's `data`, or a typed error and whether one retry is safe.
+fn parse(stdout: &[u8]) -> Result<Value, (DriverError, bool)> {
+    let Ok(mut env) = serde_json::from_slice::<Value>(stdout) else {
+        return Err((
+            failed("UNPARSEABLE", "driver output is not one JSON envelope"),
+            false,
+        ));
+    };
+    if env["ok"] == true {
+        return Ok(env["data"].take());
+    }
+    let e = &mut env["error"];
+    let safe = e["disposition"]["retry"] == "safe";
+    let err = match e["code"].as_str().unwrap_or("UNKNOWN") {
+        "STALE_REF" | "SNAPSHOT_NOT_FOUND" => DriverError::Stale { fresh: None },
+        "AMBIGUOUS_TARGET" => DriverError::Ambiguous {
+            details: e["details"].take(),
+        },
+        code => failed(code, e["message"].as_str().unwrap_or("")),
+    };
+    Err((err, safe))
+}
+
+fn read_snapshot(
+    app: &str,
+    mut data: Value,
+) -> Result<(Snapshot, HashMap<String, Facts>), DriverError> {
+    let (Some(id), Some(window)) = (data["snapshot_id"].as_str(), data["window"]["id"].as_str())
+    else {
+        return Err(failed("UNEXPECTED", "snapshot without an ID or a window"));
+    };
+    let (id, window) = (id.to_string(), window.to_string());
+    let mut facts = HashMap::new();
+    collect_facts(&data["tree"], &window, &mut facts);
+    let snap = Snapshot {
+        id,
+        app: app.to_string(),
+        complete: data["complete"] == true,
+        tree: data["tree"].take(),
+    };
+    Ok((snap, facts))
+}
+
+fn collect_facts(node: &Value, window: &str, out: &mut HashMap<String, Facts>) {
+    if let Some(r) = node["ref_id"].as_str() {
+        let b = &node["bounds"];
+        let frame = [&b["x"], &b["y"], &b["width"], &b["height"]].map(Value::as_f64);
+        out.insert(
+            r.to_string(),
+            Facts {
+                role: node["role"].as_str().unwrap_or("").to_string(),
+                label: node["name"].as_str().unwrap_or("").to_string(),
+                frame: frame
+                    .iter()
+                    .all(Option::is_some)
+                    .then(|| frame.map(Option::unwrap_or_default)),
+                secure: node["states"]
+                    .as_array()
+                    .is_some_and(|s| s.iter().any(|x| x == "secure")),
+                window: window.to_string(),
+            },
+        );
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        collect_facts(child, window, out);
+    }
+}
+
+/// `list-apps` data is `{"apps": [...]}`.
+fn find_app<'a>(apps: &'a Value, name: &str) -> impl Iterator<Item = &'a Value> {
+    let all = apps["apps"].as_array().into_iter().flatten();
+    all.filter(move |a| a["name"] == name)
+}
+
+fn count_nodes(node: &Value) -> usize {
+    1 + node["children"]
+        .as_array()
+        .map_or(0, |c| c.iter().map(count_nodes).sum())
+}
+
+/// `@<snapshot_id>:e<n>`, as the tool contract's pattern has it.
+fn is_ref(s: &str) -> bool {
+    let Some((id, n)) = s.strip_prefix('@').and_then(|r| r.split_once(":e")) else {
+        return false;
+    };
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn pinned_version() -> &'static str {
+    LOCK.lines()
+        .find_map(|l| l.strip_prefix("version v"))
+        .expect("third_party/agent-desktop.lock has a version line")
+}
+
+fn append_private(path: &Path, line: &str) -> io::Result<()> {
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    writeln!(f, "{line}")
+}
+
+fn failed(code: &str, message: &str) -> DriverError {
+    DriverError::Failed {
+        code: code.to_string(),
+        message: message.to_string(),
+    }
+}
+
+fn io_failed(e: io::Error) -> DriverError {
+    failed("IO", &e.to_string())
+}
+
+#[cfg(test)]
+mod tests;

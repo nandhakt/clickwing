@@ -57,7 +57,7 @@ What exists today. The full planned layout is in the spec, under "Repository, bu
 ```text
 App.xcconfig            BUNDLE_ID, the one place the bundle ID is set
 Cargo.toml              the workspace; rust-toolchain.toml pins Rust; deny.toml sets the dependency rules
-core/                   Rust crate clickwing-core: empty until M4 and M5
+core/                   Rust crate clickwing-core: src/driver/ wraps agent-desktop (M4); the gate comes in M5
 design/replacekit/      DESIGN.md (binding), tokens.json, LICENSE.md, logos/
 docs/                   PHASE0.md: what phase 0 found, the two manual checks included
 fixture/FixtureApp/     the test window the driver reads and clicks (minimal; M6 completes it)
@@ -72,6 +72,7 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | Command | Does |
 | --- | --- |
 | `make test` | Everything CI runs: secret scan, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` |
+| `cargo test -p clickwing-core -- --ignored` | AT-06 against the real FixtureApp. Needs Accessibility for the app running it, no FixtureApp already open, `build/FixtureApp.app`, and the pinned driver unpacked in `build/agent-desktop/v1.4.1/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`) |
 | `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app` |
 | `SIGN_ID=<identity hash> spike/SpikeApp/build.sh` | Builds the signed phase 0 test app |
 
@@ -83,7 +84,7 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | --- | --- |
 | M1, M2 (phase 0) | Done, with both manual checks: see `docs/PHASE0.md`, Manual checks |
 | M3 Repository skeleton, CI, rule files | Done |
-| M4 Driver wrapper | In progress: check 1 showed one grant to the app is enough, so M4 wraps the driver's CLI |
+| M4 Driver wrapper | Done. AT-06 passes on the build Mac |
 | M5 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer

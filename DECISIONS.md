@@ -67,3 +67,17 @@ The maintainer made the repository public on 2026-12-15 and switched on:
 Left off for now: CodeQL, AI scanning, Dependabot version updates and automatic dependency submission. Version updates and CodeQL for Rust are to be proposed when the first real dependency arrives.
 
 Because of the required check, a commit is pushed to a short-lived branch first, `test` must pass there, and only then is the same commit pushed to `main` as a fast-forward; the branch is then deleted. `ci.yml` therefore runs on a push to any branch, not only `main`. Dependabot security pull requests are for the maintainer to merge.
+
+## D11. How the driver wrapper re-reads, and what it leaves out (2026-12-15)
+
+M4, `core/src/driver/`. Each point was checked against the pinned v1.4.1 binary.
+
+- **The re-read before every step (gate step 5) is `snapshot --root <ref>`**, a live read of the target alone, about 140 ms on the fixture. Never `get`: after the fixture's Archive button became "Delete All", `get --property text` and `--property title` on its old ref still answered "Archive", because `get` can answer from the saved ref map. Only `get --property bounds` reports itself `live`.
+- **Owning process is compared through the window ID** (`w-<n>`) that the re-read reports. A window belongs to one process, so a per-step `list-windows` call is not needed.
+- **The driver runs with an empty environment** apart from `AGENT_DESKTOP_HOME`, so none of the person's variables, such as `AGENT_DESKTOP_SESSION`, can change what it does.
+- **Values a model chooses go after `=` or `--`,** and refs are checked against the contract's pattern first. `--headed` given that way is read as a value, not a flag.
+- **`wait` waits for text in an app,** at most 5 seconds (`wait --app=<app> --text=<text> --timeout=5000`). The driver's guide says never to wait a fixed time.
+- **No step for `check` or `uncheck`.** They are in the spec's command table but not among the tool contract's ops.
+- **AT-06 is an ignored test in the core** until M6 brings `make test-integration`. With the re-read removed from `act`, it fails: the driver clicks "Delete All".
+
+Open, for the maintainer: `focus-window` is refused headless (`POLICY_DENIED`), so the contract's `focus_window` op returns `driver_error` in Background mode. The wrapper passes it through unchanged until the spec decides, for example to keep the op for Drive mode only.

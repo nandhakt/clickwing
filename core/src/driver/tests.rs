@@ -1,0 +1,263 @@
+use super::*;
+
+/// Trimmed from a real v1.4.1 snapshot of FixtureApp.
+const SNAPSHOT: &str = r#"{"version":"2.7","ok":true,"command":"snapshot","data":{"app":"FixtureApp","complete":true,"ref_count":3,"snapshot_id":"s3ils2ojazca73","window":{"id":"w-28525","title":"Fixture"},"tree":{"name":"Fixture","role":"window","children":[
+ {"bounds":{"height":26.0,"width":382.0,"x":406.0,"y":248.0},"name":"Password","ref_id":"@s3ils2ojazca73:e2","role":"textfield","states":["secure"]},
+ {"bounds":{"height":26.0,"width":71.5,"x":467.5,"y":284.0},"name":"Archive","native_id":{"kind":"ax_identifier","value":"archive"},"ref_id":"@s3ils2ojazca73:e4","role":"button"},
+ {"name":"Close","ref_id":"@s3ils2ojazca73:e7","role":"button"}]}}}"#;
+
+fn data(envelope: &str) -> Value {
+    parse(envelope.as_bytes()).map_err(|(e, _)| e).unwrap()
+}
+
+#[test]
+fn snapshot_gives_the_facts_the_gate_needs() {
+    let (snap, facts) = read_snapshot("FixtureApp", data(SNAPSHOT)).unwrap();
+    assert_eq!((snap.id.as_str(), snap.complete), ("s3ils2ojazca73", true));
+    assert_eq!(count_nodes(&snap.tree), 4);
+    let archive = &facts["@s3ils2ojazca73:e4"];
+    assert_eq!(
+        (archive.role.as_str(), archive.label.as_str()),
+        ("button", "Archive")
+    );
+    assert_eq!(archive.frame, Some([467.5, 284.0, 71.5, 26.0]));
+    assert_eq!(archive.window, "w-28525");
+    assert!(facts["@s3ils2ojazca73:e2"].secure && !archive.secure);
+    assert_eq!(facts["@s3ils2ojazca73:e7"].frame, None);
+}
+
+#[test]
+fn errors_are_typed_and_retry_follows_the_disposition() {
+    let err = |code: &str, retry: &str| {
+        let env = format!(
+            r#"{{"ok":false,"error":{{"code":"{code}","message":"m","details":{{"candidates":[1]}},"disposition":{{"retry":"{retry}"}}}}}}"#
+        );
+        parse(env.as_bytes()).unwrap_err()
+    };
+    assert!(matches!(
+        err("STALE_REF", "safe"),
+        (DriverError::Stale { fresh: None }, true)
+    ));
+    assert!(matches!(
+        err("SNAPSHOT_NOT_FOUND", "unsafe"),
+        (DriverError::Stale { .. }, false)
+    ));
+    let (DriverError::Ambiguous { details }, _) = err("AMBIGUOUS_TARGET", "safe") else {
+        panic!()
+    };
+    assert_eq!(details["candidates"][0], 1);
+    let (DriverError::Failed { code, .. }, false) = err("POLICY_DENIED", "unsafe") else {
+        panic!()
+    };
+    assert_eq!(code, "POLICY_DENIED");
+    assert!(matches!(
+        parse(b"not json"),
+        Err((DriverError::Failed { .. }, false))
+    ));
+}
+
+#[test]
+fn model_values_never_become_flags_and_text_stays_off_the_command_line() {
+    assert!(is_ref("@s3ils2ojazca73:e4"));
+    for bad in [
+        "--headed",
+        "@S1:e1",
+        "@s1:e",
+        "@:e1",
+        "@s1:x1",
+        "@s1:e1 --headed",
+        "s1:e1",
+    ] {
+        assert!(!is_ref(bad), "{bad}");
+    }
+    let step = Step::Type {
+        target: "@s1:e1".into(),
+        text: "secret words".into(),
+    };
+    let (args, stdin) = step.args();
+    assert_eq!(
+        (args.join(" "), stdin),
+        ("type @s1:e1 --stdin".into(), Some("secret words"))
+    );
+    let (args, _) = Step::Press {
+        app: "--headed".into(),
+        key: "--headed".into(),
+    }
+    .args();
+    assert_eq!(args, ["press", "--app=--headed", "--", "--headed"]);
+    let (args, _) = Step::Select {
+        target: "@s1:e1".into(),
+        option: "-x".into(),
+    }
+    .args();
+    assert_eq!(args, ["select", "@s1:e1", "--", "-x"]);
+}
+
+#[test]
+fn only_refs_from_the_newest_snapshot_are_accepted() {
+    let mut d = Driver {
+        bin: "/nonexistent".into(),
+        home: "/nonexistent".into(),
+        latency_log: "/nonexistent".into(),
+        newest: HashMap::new(),
+    };
+    let (snap, facts) = read_snapshot("FixtureApp", data(SNAPSHOT)).unwrap();
+    d.newest.insert(
+        "FixtureApp".into(),
+        Newest {
+            id: snap.id,
+            app: "FixtureApp".into(),
+            facts,
+        },
+    );
+    assert_eq!(d.facts("@s3ils2ojazca73:e4").unwrap().label, "Archive");
+    assert!(matches!(
+        d.current("@solder1:e4"),
+        Err(DriverError::Stale { fresh: None })
+    ));
+    assert!(matches!(
+        d.current("@s3ils2ojazca73:e99"),
+        Err(DriverError::Stale { .. })
+    ));
+    assert!(matches!(
+        d.act(&Step::Click("--headed".into())),
+        Err(DriverError::Failed { .. })
+    ));
+}
+
+#[test]
+fn slow_snapshot_line_is_private_and_holds_no_screen_content() {
+    let dir = std::env::temp_dir().join(format!("clickwing-slowlog-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("latency.jsonl");
+    let d = Driver {
+        bin: "/nonexistent".into(),
+        home: dir.clone(),
+        latency_log: log.clone(),
+        newest: HashMap::new(),
+    };
+    d.log_slow("FixtureApp", 4, 1_234);
+    let line: Value = serde_json::from_str(fs::read_to_string(&log).unwrap().trim()).unwrap();
+    assert_eq!(
+        (
+            line["event"].as_str(),
+            line["nodes"].as_u64(),
+            line["ms"].as_u64()
+        ),
+        (Some("slow_snapshot"), Some(4), Some(1_234))
+    );
+    assert!(line.get("app").is_none() && line.to_string().find("FixtureApp").is_none());
+    assert_eq!(
+        fs::metadata(&log).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn list_apps_is_read_in_its_real_shape() {
+    let apps = data(
+        r#"{"ok":true,"data":{"apps":[{"bundle_id":"a.b","name":"FixtureApp","pid":7},{"name":"Other"}]}}"#,
+    );
+    let found: Vec<_> = find_app(&apps, "FixtureApp").collect();
+    assert_eq!(
+        (found.len(), found[0]["bundle_id"].as_str()),
+        (1, Some("a.b"))
+    );
+}
+
+#[test]
+fn the_pin_comes_from_the_lock_file() {
+    assert_eq!(pinned_version(), "1.4.1");
+}
+
+/// AT-06 against the real FixtureApp. Needs Accessibility for the app running the test, no
+/// FixtureApp already open, and `build/` from `fixture/FixtureApp/build.sh` plus the unpacked
+/// pinned driver: `cargo test -p clickwing-core -- --ignored`.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "needs Accessibility and build/FixtureApp.app"]
+fn at06_relabelled_button_is_stale_and_nothing_is_clicked() {
+    use std::time::Duration;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let tmp = std::env::temp_dir().join(format!("clickwing-at06-{}", std::process::id()));
+    let home = tmp.join("driver");
+    let bin = root.join("build/agent-desktop/v1.4.1/aarch64/agent-desktop");
+    let mut d = Driver::start(bin, home.clone(), tmp.join("latency.jsonl")).expect("driver ready");
+    assert_eq!(
+        fs::metadata(&home).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert!(
+        fs::read_dir(&home).unwrap().next().is_none(),
+        "start wipes the folder"
+    );
+
+    let running = |d: &Driver| -> Vec<i64> {
+        let apps = d.run(&["list-apps"], None).unwrap();
+        let found = find_app(&apps, "FixtureApp").filter_map(|a| a["pid"].as_i64());
+        found.collect()
+    };
+    assert!(running(&d).is_empty(), "quit FixtureApp first");
+    Command::new("open")
+        .arg("-n")
+        .arg("-g")
+        .arg(root.join("build/FixtureApp.app"))
+        .status()
+        .unwrap();
+    let snap = (0..50)
+        .find_map(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            d.snapshot("FixtureApp", None).ok()
+        })
+        .expect("FixtureApp opened");
+    let status = |d: &Driver| {
+        let data = d
+            .run(&["snapshot", "--app=FixtureApp", "--compact"], None)
+            .unwrap();
+        let text = data["tree"].to_string();
+        let at = text.find("Last: ").expect("status line");
+        text[at..at + text[at..].find('"').unwrap()].to_string()
+    };
+    let by_label = |label: &str| {
+        let n = d.newest["FixtureApp"]
+            .facts
+            .iter()
+            .find(|(_, f)| f.label == label);
+        n.map(|(r, _)| r.clone()).expect(label)
+    };
+    let (archive, swap) = (by_label("Archive"), by_label("Swap in 3 s"));
+    assert_eq!(snap.id, archive[1..archive.find(':').unwrap()]);
+
+    d.act(&Step::Click(swap)).expect("Swap pressed");
+    std::thread::sleep(Duration::from_millis(3_500));
+    let before = status(&d);
+    match d.act(&Step::Click(archive)) {
+        Err(DriverError::Stale { fresh: Some(f) }) => {
+            assert!(
+                f.tree.to_string().contains("Delete All"),
+                "fresh snapshot shows the new label"
+            )
+        }
+        other => panic!("expected stale with a fresh snapshot, got {other:?}"),
+    }
+    assert_eq!(status(&d), before, "nothing was clicked");
+    assert_eq!(before, "Last: none. Count: 0");
+
+    assert!(
+        fs::read_dir(&home).unwrap().next().is_some(),
+        "the driver wrote its ref maps here"
+    );
+    d.wipe().unwrap();
+    assert!(
+        fs::read_dir(&home).unwrap().next().is_none(),
+        "wipe empties the folder"
+    );
+    for pid in running(&d) {
+        Command::new("kill").arg(pid.to_string()).status().unwrap();
+    }
+    fs::remove_dir_all(tmp).unwrap();
+}
