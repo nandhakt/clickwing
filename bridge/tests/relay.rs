@@ -39,7 +39,7 @@ fn ask(bridge: &Path, token_file: &Path) -> Vec<i64> {
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     for l in LINES {
-        writeln!(stdin, "{l}").unwrap();
+        let _ = writeln!(stdin, "{l}"); // a refused bridge may already have exited
     }
     drop(stdin);
     let out = child.wait_with_output().unwrap();

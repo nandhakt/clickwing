@@ -16,14 +16,15 @@ fn dir(name: &str) -> PathBuf {
     d
 }
 
-/// Sends `lines` after `first`, closes the write side, and returns every reply line.
+/// Sends `lines` after `first`, closes the write side, and returns every reply line. A refused
+/// peer can find the socket closed while it is still writing, so write errors are expected.
 fn exchange(dir: &Path, first: &str, lines: &[&str]) -> Vec<Value> {
     let mut s = UnixStream::connect(dir.join(SOCKET)).unwrap();
-    writeln!(s, "{first}").unwrap();
+    let _ = writeln!(s, "{first}");
     for l in lines {
-        writeln!(s, "{l}").unwrap();
+        let _ = writeln!(s, "{l}");
     }
-    s.shutdown(Shutdown::Write).unwrap();
+    let _ = s.shutdown(Shutdown::Write);
     let mut out = String::new();
     let _ = s.read_to_string(&mut out);
     out.lines()
