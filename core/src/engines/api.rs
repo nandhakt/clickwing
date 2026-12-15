@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 pub const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1";
 pub const OPENAI_URL: &str = "https://api.openai.com/v1";
@@ -326,14 +325,21 @@ fn allowed_url(url: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
-/// macOS's own TLS and trust store, no redirects, and error statuses read as answers.
+/// macOS's own TLS and trust store, no redirects, and error statuses read as answers. Other
+/// platforms (CI's Linux) get no TLS at all: only loopback works there.
 fn agent() -> ureq::Agent {
-    let tls = TlsConfig::builder()
-        .provider(TlsProvider::NativeTls)
-        .root_certs(RootCerts::PlatformVerifier)
-        .build();
-    ureq::Agent::config_builder()
-        .tls_config(tls)
+    let config = ureq::Agent::config_builder();
+    #[cfg(target_os = "macos")]
+    let config = {
+        use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+        config.tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+    };
+    config
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(TIMEOUT))

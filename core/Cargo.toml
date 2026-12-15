@@ -18,10 +18,12 @@ test-overlay = []
 serde_json = "1.0.157"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 unicode-normalization = "0.1.26"
+# HTTP for the API-key engines. TLS is turned on for macOS only, below.
+ureq = { version = "3.6.0", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10.1"
 nix = { version = "0.32.0", default-features = false, features = ["socket"] }
 security-framework = "3.7.0"
-# HTTPS for the API-key engines, on macOS's own TLS and trust store (no bundled roots).
+# HTTPS on macOS's own TLS and trust store (no bundled roots).
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }
