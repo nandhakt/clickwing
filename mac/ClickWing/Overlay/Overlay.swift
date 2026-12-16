@@ -32,13 +32,20 @@ final class Overlay {
     /// Where the windows above are now. One that is closed, minimised or on another space is
     /// missing, and what belongs to it is not drawn.
     private(set) var frames: [UInt32: CGRect] = [:]
-    /// ClickWing's own windows: nothing is drawn over them.
+    /// ClickWing's own windows: the model never draws over them.
     private(set) var ours: [CGRect] = []
+    /// For each window above, those of ClickWing's that are in front of it: its own outlines stop
+    /// there, and go on over one that is behind.
+    private(set) var inFront: [UInt32: [CGRect]] = [:]
 
     @ObservationIgnored var changed: () -> Void = {}
     @ObservationIgnored private let frameOf: (UInt32) -> CGRect?
+    @ObservationIgnored private let above: (UInt32) -> Set<UInt32>
 
-    init(frameOf: @escaping (UInt32) -> CGRect? = Overlay.onScreen) { self.frameOf = frameOf }
+    init(
+        frameOf: @escaping (UInt32) -> CGRect? = Overlay.onScreen,
+        above: @escaping (UInt32) -> Set<UInt32> = Overlay.windowsAbove
+    ) { (self.frameOf, self.above) = (frameOf, above) }
 
     var isEmpty: Bool { !working && targets.isEmpty }
 
@@ -113,11 +120,18 @@ final class Overlay {
     }
 
     /// Looks again at where every window is.
-    func follow(ours: [CGRect] = []) {
+    func follow(ours: [UInt32: CGRect] = [:]) {
         let ids = Set([window].compactMap(\.self) + (targets + shapes + [asked].compactMap(\.self)).map(\.window))
         let now = ids.reduce(into: [:]) { $0[$1] = frameOf($1) }
         if now != frames { frames = now }
-        if ours != self.ours { self.ours = ours }
+        let all = ours.sorted { $0.key < $1.key }
+        if all.map(\.value) != self.ours { self.ours = all.map(\.value) }
+        var front: [UInt32: [CGRect]] = [:]
+        for id in now.keys where !all.isEmpty {
+            let above = above(id)
+            front[id] = all.filter { above.contains($0.key) }.map(\.value)
+        }
+        if front != inFront { inFront = front }
     }
 
     /// A window's frame, if it is on screen. Needs no permission: no title or picture is read.
@@ -127,6 +141,12 @@ final class Overlay {
             let bounds = found[kCGWindowBounds] as? NSDictionary
         else { return nil }
         return CGRect(dictionaryRepresentation: bounds)
+    }
+
+    /// The windows in front of this one.
+    nonisolated static func windowsAbove(_ window: UInt32) -> Set<UInt32> {
+        let list = CGWindowListCopyWindowInfo(.optionOnScreenAboveWindow, window) as? [[CFString: Any]] ?? []
+        return Set(list.compactMap { $0[kCGWindowNumber] as? UInt32 })
     }
 }
 

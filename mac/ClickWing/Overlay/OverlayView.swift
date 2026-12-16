@@ -17,6 +17,7 @@ struct OverlayView: View {
                 if let frame = overlay.frames[mark.window], let shape = mark.shape {
                     ModelShape(shape: shape, rect: here(mark.rect(in: frame)), window: here(frame))
                         .clipShape(Window(rect: here(frame)))
+                        .mask(Around(holes: overlay.ours.map(here)))
                 }
             }
             let targets = overlay.targets + [overlay.asked].compactMap(\.self)
@@ -25,19 +26,21 @@ struct OverlayView: View {
                 if let frame = overlay.frames[mark.window] {
                     Outline(rect: here(mark.rect(in: frame)).insetBy(dx: -line, dy: -line), radius: RK.radius.button)
                         .stroke(RK.color.link, width: line)
+                        .mask(Around(holes: inFront(of: mark.window)))
                 }
             }
-            if let frame = workingIn {
+            if let frame = workingIn, let window = overlay.window {
                 Outline(rect: here(frame), radius: RK.radius.card).stroke(RK.color.link, width: line)
+                    .mask(Around(holes: inFront(of: window)))
             }
             if overlay.working, showsPill {
                 Color.clear.overlay(alignment: .top) {
                     WorkingPill(app: overlay.app, pill: overlay.pill).padding(.top, visible.minY - screen.minY + RK.space.s12)
                 }
+                .mask(Around(holes: overlay.ours.map(here)))
             }
         }
         .frame(width: screen.width, height: screen.height)
-        .mask(Around(holes: overlay.ours.map(here)))
         .clipped()
     }
 
@@ -54,6 +57,8 @@ struct OverlayView: View {
     private func onAnyDisplay(_ frame: CGRect) -> Bool {
         NSScreen.screens.contains { OverlayWindows.fromTop($0.frame).contains(CGPoint(x: frame.midX, y: frame.midY)) }
     }
+
+    private func inFront(of window: UInt32) -> [CGRect] { (overlay.inFront[window] ?? []).map(here) }
 
     private func here(_ rect: CGRect) -> CGRect { rect.offsetBy(dx: -screen.minX, dy: -screen.minY) }
 }

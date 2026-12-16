@@ -37,7 +37,7 @@ final class OverlayWindows {
 
     private func follow() {
         let ours = NSApp.windows.filter { $0.isVisible && $0.level == .normal }
-        overlay.follow(ours: ours.map { Self.fromTop($0.frame) })
+        overlay.follow(ours: ours.reduce(into: [:]) { $0[UInt32($1.windowNumber)] = Self.fromTop($1.frame) })
     }
 
     private func rebuild() {

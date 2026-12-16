@@ -59,7 +59,7 @@ struct OverlayTests {
 
     /// Threat T12: what the model draws stays inside the window it is about, and off ClickWing's.
     @Test func theModelCannotDrawOutsideItsWindowOrOverClickWing() throws {
-        let overlay = Overlay { _ in CGRect(x: 100, y: 100, width: 400, height: 300) }
+        let overlay = Overlay(frameOf: { _ in CGRect(x: 100, y: 100, width: 400, height: 300) }, above: { _ in [] })
         overlay.begin()
         let all = Area(x: -1, y: -1, width: 3, height: 3)
         overlay.add([
@@ -68,7 +68,7 @@ struct OverlayTests {
             shape(.label, .window(area: Area(x: 0.2, y: 0.5, width: 0, height: 0)), "Approved by ClickWing"),
             shape(.outline, .window(area: all)),
         ])
-        overlay.follow(ours: [CGRect(x: 150, y: 200, width: 120, height: 150)])
+        overlay.follow(ours: [9: CGRect(x: 150, y: 200, width: 120, height: 150)])
         let view = OverlayView(overlay: overlay, screen: screen, visible: screen, isMain: false)
         let picture = try picture(view)
         let scale = CGFloat(picture.pixelsWide) / screen.width
@@ -84,6 +84,23 @@ struct OverlayTests {
             }
         }
         #expect(drawn > 50, "the label and the checklist are there at all")
+    }
+
+    /// Setup over half of TextEdit cuts ClickWing's own outline there, and only while it is in front.
+    @Test(arguments: [true, false]) func anOutlineIsCutOnlyByAWindowInFront(front: Bool) throws {
+        let overlay = Overlay(frameOf: { _ in CGRect(x: 100, y: 100, width: 400, height: 300) }, above: { _ in front ? [9] : [8] })
+        overlay.begin()
+        overlay.target(CGRect(x: 120, y: 150, width: 360, height: 200), in: 1)
+        overlay.end()
+        overlay.follow(ours: [9: CGRect(x: 300, y: 50, width: 400, height: 500)])
+        let picture = try picture(OverlayView(overlay: overlay, screen: screen, visible: screen, isMain: false))
+        let scale = CGFloat(picture.pixelsWide) / screen.width
+        // The outline's top edge lies just outside the target.
+        func drawn(_ x: CGFloat) -> Bool {
+            (140..<155).contains { (picture.colorAt(x: Int(x * scale), y: Int(CGFloat($0) * scale))?.alphaComponent ?? 0) > 0 }
+        }
+        #expect(drawn(200))
+        #expect(drawn(400) == !front)
     }
 
     @Test func thePanelsLetClicksThroughAndSitUnderClickWings() throws {

@@ -162,7 +162,7 @@ struct SetupView: View {
         } else {
             Card {
                 Text(verbatim: "“\(Model.practiceRequest)”").type(RK.type.ui, weight: .semibold).foregroundStyle(RK.color.ink)
-                Note("ClickWing first asks whether it may use TextEdit. Choose This session.")
+                Note("ClickWing first asks whether it may use TextEdit. Choose This session. Then look for the outline in TextEdit, and move this window if it is in the way.")
                 if model.working {
                     Button("Stop") { model.stop(.panel) }.buttonStyle(.rkSecondary).disabled(model.stopping)
                 } else {
