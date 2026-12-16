@@ -124,13 +124,12 @@ read -rs KEY && printf %s "$KEY" | cargo run -q -p clickwing-cli -- --store-key 
 | M12 Menu bar, request panel, settings | Done. AT-01 (through the panel, with a stand-in model) and AT-18 pass on the build Mac (`DECISIONS.md`, D23). |
 | M13 Overlay, working indicator, `annotate`, Dry-run drawing | Done. AT-02 passes on the build Mac, with a stand-in model (`DECISIONS.md`, D24). The pill's words are the spec's since M15 |
 | M14 Consent, confirmation and bring-forward panels, hardware-only input, `TargetProbe` | Done. AT-07, AT-08, AT-19, AT-29 and Safari pass in the app with `make panel-check` on the build Mac (`DECISIONS.md`, D25) |
-| M15 Kill switch: Escape twice, watchdog, stop shortcut, pausing | Built, unit tests pass (`DECISIONS.md`, D26). AT-15 and the live checks wait for the maintainer's keys: `escape`, `hotkey`, `touch` and `switch` in `make panel-check`. The spoken "stop" comes with speech |
+| M15 Kill switch: Escape twice, watchdog, stop shortcut, pausing | Done. AT-15 and the stop on input (AT-29) pass on the build Mac with the maintainer's own keys and mouse; the tap going down is a unit test (`DECISIONS.md`, D26). The spoken "stop" comes with speech |
 | M16 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 
 - **The bundle ID's domain**, before M22.
-- **M15's checks by hand:** `escape`, `hotkey`, `touch` and `switch` in `make panel-check`.
 
 Owed before M23 (`DECISIONS.md`, D21): AT-03 once more on the local model, then remove it and stop Ollama.
 

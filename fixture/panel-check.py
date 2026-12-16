@@ -51,9 +51,16 @@ def status(result):
     return (result.get("results") or [result])[-1].get("status")
 
 
+class AnsweredNotNow(Exception):
+    """To the question whether ClickWing may use the app. Asking again would not help."""
+
+
 # Each check is a generator: it yields a tool call, is sent the result, and returns the verdict.
 def observe(app):
-    return tree((yield "observe", {"app": app}))
+    result = yield "observe", {"app": app}
+    if status(result) == "denied_by_user":
+        raise AnsweredNotNow
+    return tree(result)
 
 
 def outlined(node):
@@ -209,6 +216,8 @@ def stopped_by(route):
                 steps = sum(x.get("step") == "Click" for x in lines)
                 late = late_steps(lines, stop)
                 print(f"   stopped by {stop['by']} after {steps} steps; {len(late)} steps later than 200 ms", flush=True)
+                if not steps:
+                    print("   that was before its first click: send the word again, and wait until the number goes up", flush=True)
                 Model.running = None
                 print(f"{'PASS' if stop['by'] == route and steps and not late else 'FAIL'}  {Model.word}", flush=True)
                 return
@@ -269,10 +278,10 @@ CHECKS = {
     "terminal": (terminal, "AT-19: first type echo hello in a new Terminal window, without Return. Compare the line in the panel with the one in Terminal, then answer as you like."),
     "decline": (forward("FixtureApp", "Message", "denied_by_user"), "AT-29: answer Not now. Nothing is typed."),
     "allow": (forward("FixtureApp", "Message", "executed"), "AT-29: answer Allow. FixtureApp comes forward, the text arrives, and FixtureNotes is in front again."),
-    "escape": (stopped_by("escape"), "AT-15: while ClickWing clicks Next item in FixtureApp again and again, press Escape twice."),
+    "escape": (stopped_by("escape"), "AT-15: ClickWing clicks Next item in FixtureApp again and again. Once the number beside it goes up, press Escape twice. (If ClickWing first asks to use FixtureApp, choose This session.)"),
     "hotkey": (stopped_by("hotkey"), "The same, stopped with Control + Option + Escape."),
     "menu": (stopped_by("menu"), "The same, stopped with Stop in ClickWing's menu."),
-    "touch": (touch, "AT-29: answer Allow, and at once keep the mouse moving. ClickWing types nothing more, gives the front back and pauses. Then press Continue."),
+    "touch": (touch, "AT-29: the typing takes half a second, so be moving already: when the panel asks, move the mouse in circles, press Command + Return with the other hand, and keep moving. ClickWing stops, gives the front back and pauses. Then press Continue."),
     "switch": (switch, "While ClickWing clicks Next item, switch to another app with Command + Tab, or click in one, until ClickWing says it is paused. It must leave you there. Then press Continue."),
     "safari": (forward("Safari", "Message", "executed"), "Safari: first send the word page, which opens the test page in Safari; then bring any other app to the front. Allow Safari, then Allow again."),
 }
@@ -365,6 +374,11 @@ def self_test():
     lines = [{"decision": d, "ts": ts} for d, ts in (("allowed", 900), ("allowed", 1200), ("aborted", 1900))]
     assert late_steps(lines, {"ts": 1000}) == []
     assert len(late_steps([*lines, {"decision": "allowed", "ts": 1201}], {"ts": 1000})) == 1
+    try:
+        play(CHECKS["switch"][0], [{"status": "denied_by_user"}])
+        raise AssertionError("asked again")
+    except AnsweredNotNow:
+        pass
     server = HTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     sent = json.dumps({"messages": [{"role": "system", "content": "x" * 8000}, {"role": "user", "content": "words"}]})
