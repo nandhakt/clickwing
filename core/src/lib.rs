@@ -19,5 +19,7 @@ pub mod tools;
 pub mod log;
 // The person's settings, signed so that nothing else can change them.
 pub mod settings;
+// What the person does with the real keyboard and pointer while a turn runs.
+pub mod hands;
 // What the Mac app calls: settings, engines and one turn at a time.
 pub mod app;

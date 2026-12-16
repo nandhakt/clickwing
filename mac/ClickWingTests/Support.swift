@@ -12,7 +12,8 @@ final class FakeCore: CoreProtocol, @unchecked Sendable {
     var keys: Set<EngineId> = []
     /// Runs during the turn, on its thread.
     var during: @Sendable () -> Void = {}
-    var stops = 0
+    var stops: [String] = []
+    var inputs: [Input] = []
 
     func settings() -> AppSettings { saved }
     func settingsRefused() -> Bool { refused }
@@ -32,7 +33,8 @@ final class FakeCore: CoreProtocol, @unchecked Sendable {
     func logAnswer(panel: String, button: String, source: String, pid: Int32?, bundleId: String?, outcome: String) {
         answers.append("\(panel) \(button) \(source)\(pid.map { " \($0)" } ?? "")\(bundleId.map { " \($0)" } ?? "") \(outcome)")
     }
-    func stop() { stops += 1 }
+    func stop(by: String) { stops.append(by) }
+    func personInput(input: Input) { inputs.append(input) }
     func rest() {}
     func shutDown() {}
 }

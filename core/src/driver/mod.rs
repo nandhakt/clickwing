@@ -11,6 +11,7 @@
 //!
 //! Rule 1: this module is private to the core, and the policy gate (M5) is its only caller.
 
+use crate::hands::Hands;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -20,6 +21,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -188,7 +191,15 @@ pub struct Driver {
     pub(crate) slow_after: u128,
     /// The newest snapshot per app.
     newest: HashMap<String, Newest>,
+    /// The session's own: either one ends a command that is running.
+    pub(crate) stop: Arc<AtomicBool>,
+    pub(crate) hands: Arc<Hands>,
 }
+
+/// The codes of a command that was ended early: by Stop, and by the person's own keys, click or
+/// pointer while real keys were being typed.
+pub(crate) const STOPPED: &str = "STOPPED";
+pub(crate) const INPUT: &str = "INPUT";
 
 impl Driver {
     /// Makes `home` private and empty (the launch wipe covers a crash), then refuses to go on
@@ -202,6 +213,8 @@ impl Driver {
             latency_log,
             slow_after: SLOW_SNAPSHOT_MS,
             newest: HashMap::new(),
+            stop: Arc::default(),
+            hands: Arc::default(),
         };
         d.wipe()?;
         let found = d.run(&["version"], None)?;
@@ -414,6 +427,17 @@ impl Driver {
         limit: Duration,
     ) -> Result<Value, (DriverError, bool)> {
         let io = |e| (io_failed(e), false);
+        let has = |flag: &str| args.iter().any(|a| a.as_ref() == flag);
+        // A key press that is running is left to finish: its keys must come up again.
+        let (typing, press) = (has("--headed"), has("press"));
+        let ended = |running: bool| {
+            let stop = self.stop.load(Ordering::SeqCst) && !(running && press);
+            let input = || typing && self.hands.touched();
+            stop.then_some(STOPPED).or_else(|| input().then_some(INPUT))
+        };
+        if let Some(code) = ended(false) {
+            return Err((failed(code, "ended by the person"), false));
+        }
         let mut child = Command::new(&self.bin)
             .args(args)
             .env_clear()
@@ -446,14 +470,20 @@ impl Driver {
             if let Some(status) = child.try_wait().map_err(io)? {
                 break status;
             }
-            if started.elapsed() >= limit {
+            let late = (started.elapsed() >= limit).then_some("TIMEOUT");
+            if let Some(code) = ended(true).or(late) {
                 let group = format!("-{}", child.id());
                 let _ = Command::new("/bin/kill")
                     .args(["-s", "KILL", "--", &group])
                     .status();
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err((failed("TIMEOUT", "timeout"), false));
+                let why = if code == "TIMEOUT" {
+                    "timeout"
+                } else {
+                    "ended by the person"
+                };
+                return Err((failed(code, why), false));
             }
             thread::sleep(Duration::from_millis(5));
         };

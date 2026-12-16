@@ -37,13 +37,14 @@ final class RequestPanel: NSPanel {
         model.overlay.clearTargets()
     }
 
-    func show() {
+    /// A pause shows it without taking the keyboard: the person is using it.
+    func show(takingKeys: Bool = true) {
         if !isVisible, let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
             contentView?.layoutSubtreeIfNeeded()
             let area = screen.visibleFrame
             setFrameTopLeftPoint(NSPoint(x: area.midX - frame.width / 2, y: area.maxY - area.height / 5))
         }
-        makeKeyAndOrderFront(nil)
+        if takingKeys { makeKeyAndOrderFront(nil) } else { orderFrontRegardless() }
     }
 
     func toggle() { isVisible && isKeyWindow ? close() : show() }
@@ -75,6 +76,7 @@ struct RequestView: View {
             switch model.state {
             case .idle: EmptyView()
             case .working: StatusChip(kind: .progress, text: model.stopping ? "Stopping" : "Working")
+            case .paused: StatusChip(kind: .attention, text: "Paused")
             case .waiting: StatusChip(kind: .attention, text: "Waiting for you")
             }
             Spacer(minLength: 0)
@@ -92,7 +94,7 @@ struct RequestView: View {
             TextBox(label: "Request", text: $text, placeholder: "What should ClickWing do?", focusFirst: true, onSubmit: send)
                 .disabled(model.working)
             if model.working {
-                Button("Stop", action: model.stop).buttonStyle(.rkSecondary)
+                Button("Stop") { model.stop(.panel) }.buttonStyle(.rkSecondary)
                     .keyboardShortcut(".", modifiers: .command).disabled(model.stopping)
             } else {
                 Button("Send", action: send).buttonStyle(.rkPrimary)
@@ -113,6 +115,7 @@ struct RequestView: View {
             Text(verbatim: model.request).type(RK.type.ui, weight: .semibold).foregroundStyle(RK.color.ink)
                 .lineLimit(2)
             if !model.lines.isEmpty { steps }
+            if let why = model.paused { PausedCallout(model: model, why: why) }
             if let question = model.question { QuestionBlock(question: question, reply: model.reply) }
             if let answer = model.answer { AnswerBlock(answer: answer) }
             if let problem = model.problem { ProblemCallout(problem: problem) }
@@ -202,14 +205,35 @@ struct ProblemCallout: View {
 
     var body: some View {
         Callout(kind: .notice, title: "The request did not finish", text: problem) {
-            if problem.contains("Accessibility") {
-                Button("Open System Settings") {
-                    let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-                    if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
-                }
-                .buttonStyle(.rkSecondary)
+            if problem.contains("Accessibility") { OpenAccessibility() }
+        }
+    }
+}
+
+/// The person used the Mac, or Escape cannot stop the turn. Without Escape there is no Continue:
+/// the turn goes on by itself once Escape works.
+struct PausedCallout: View {
+    let model: Model
+    let why: String
+
+    var body: some View {
+        Callout(kind: .notice, title: "Paused", text: why) {
+            if model.noEscape == nil {
+                Button("Continue", action: model.resume).buttonStyle(.rkSecondary)
+            } else if why.contains("Accessibility") {
+                OpenAccessibility()
             }
         }
+    }
+}
+
+private struct OpenAccessibility: View {
+    var body: some View {
+        Button("Open System Settings") {
+            let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+            if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
+        }
+        .buttonStyle(.rkSecondary)
     }
 }
 

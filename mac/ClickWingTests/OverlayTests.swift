@@ -47,7 +47,7 @@ struct OverlayTests {
         model.draw(clear: true, label)
         #expect(model.overlay.shapes.count == 1)
         model.overlay.target(CGRect(x: 1, y: 1, width: 9, height: 9), in: 1)
-        model.stop()
+        model.stop(.menu)
         #expect(model.overlay.shapes.isEmpty)
         model.draw(clear: false, label)
         #expect(model.overlay.shapes.isEmpty, "a late call after Stop draws nothing")

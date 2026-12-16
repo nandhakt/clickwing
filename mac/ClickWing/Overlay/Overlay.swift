@@ -15,6 +15,10 @@ final class Overlay {
         func rect(in frame: CGRect) -> CGRect { offset.offsetBy(dx: frame.minX, dy: frame.minY) }
     }
 
+    /// What the working pill says.
+    enum Pill { case working, paused, noEscape }
+
+    var pill = Pill.working { didSet { changed() } }
     private(set) var working = false
     /// The app the turn is in. None until the first step.
     private(set) var app: String?
@@ -42,6 +46,7 @@ final class Overlay {
 
     func begin() {
         (working, app, window, targets, shapes, asked) = (true, nil, nil, [], [], nil)
+        pill = .working
         update()
     }
 

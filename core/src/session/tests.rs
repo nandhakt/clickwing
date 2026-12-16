@@ -1,5 +1,6 @@
 use super::*;
 use crate::driver::pinned_version;
+use crate::hands::Input;
 use std::cell::RefCell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -20,6 +21,12 @@ struct Scripted {
     drew: Vec<String>,
     /// Frontmost answers still to give, then "test.editor".
     fronts: RefCell<Vec<&'static str>>,
+    /// What the person does just before each of those answers, from the end too.
+    person: RefCell<Vec<Option<Input>>>,
+    hands: Arc<Hands>,
+    paused: Vec<String>,
+    /// Whether the next `hold` had to wait.
+    held: bool,
 }
 
 impl Shell for Scripted {
@@ -93,7 +100,16 @@ impl Shell for Scripted {
             self.drew.push(format!("{:?} {} {words}", s.kind, s.window));
         }
     }
+    fn pause(&mut self, why: &str) {
+        self.paused.push(why.into());
+    }
+    fn hold(&mut self) -> bool {
+        std::mem::take(&mut self.held)
+    }
     fn frontmost(&self) -> Option<String> {
+        if let Some(Some(input)) = self.person.borrow_mut().pop() {
+            self.hands.input(input);
+        }
         Some(
             self.fronts
                 .borrow_mut()
@@ -140,6 +156,10 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
         said: vec![],
         drew: vec![],
         fronts: RefCell::new(vec![]),
+        person: RefCell::new(vec![]),
+        hands: Arc::default(),
+        paused: vec![],
+        held: false,
     };
     let s = Session::new(
         stub,
@@ -149,6 +169,7 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
         Settings::default(),
     );
     let mut s = s.unwrap();
+    s.hands = s.shell.hands.clone();
     s.driver.slow_after = u128::MAX; // no slow-read log, however loaded the machine
     s.log.path = Some(dir.join("actions.jsonl"));
     s
@@ -439,6 +460,75 @@ fn a_web_field_is_set_in_background_and_typed_in_front_only_if_that_fails() {
 }
 
 #[test]
+fn the_front_the_person_took_is_theirs_and_their_input_ends_typing() {
+    let dir = std::env::temp_dir().join(format!("clickwing-hands-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    let mut s = session(&dir);
+    let calls = || fs::read_to_string(dir.join("stub.calls")).unwrap_or_default();
+    s.begin_turn();
+    s.observe("Fixture", None).unwrap();
+    // (what the person did during the click, the app in front after it, given back?)
+    let (key, switch) = (Some(Input::Key), Some(Input::Switch));
+    let cases = [
+        (None, "test.fixture", true),
+        (None, "test.other", true),
+        (key, "test.fixture", true), // typing in their own app did not bring this one up
+        (key, "test.other", false),  // a launcher, say
+        (switch, "test.fixture", false),
+        (Some(Input::Click), "test.other", false),
+        (switch, "test.editor", true), // and back again: nothing to do
+    ];
+    for (input, after, given_back) in cases {
+        s.shell.asked.clear();
+        s.shell.paused.clear();
+        s.shell.fronts = RefCell::new(vec![after, "test.editor"]);
+        s.shell.person = RefCell::new(vec![None, input]);
+        let r = s.act(&[click("@s1:e1")]);
+        assert_eq!(statuses(&r), [("executed", 2)]);
+        let activated = !s.shell.asked.is_empty();
+        let case = format!("{input:?} {after}");
+        assert_eq!(activated, given_back && after != "test.editor", "{case}");
+        assert_eq!(s.shell.paused.is_empty(), given_back, "{case}");
+        let note = r.results[0].note;
+        assert_eq!(note == Some("person_switched"), !given_back, "{case}");
+    }
+    let log = fs::read_to_string(dir.join("actions.jsonl")).unwrap();
+    assert_eq!(log.matches("person_switched").count(), 3);
+
+    // Their input with the app in front to type: no keys go. The click that allowed it, just
+    // before, does not count. A key leaves the front to give back; a click keeps it.
+    s.shell.rich = true;
+    s.shell.forward = true;
+    let typing = Request {
+        op: Some(Op::Type),
+        text: Some("hi".into()),
+        ..click("@s1:e3")
+    };
+    for (input, given_back) in [(Some(Input::Key), true), (Some(Input::Click), false)] {
+        s.shell.asked.clear();
+        s.shell.paused.clear();
+        let before = calls();
+        s.shell.fronts = RefCell::new(vec!["test.fixture", "test.fixture", "test.editor"]);
+        s.shell.person = RefCell::new(vec![None, input, Some(Input::Click)]);
+        let r = s.act(std::slice::from_ref(&typing));
+        assert_eq!(statuses(&r), [("driver_error", 2)]);
+        assert_eq!(r.results[0].error.as_deref(), Some("INPUT"));
+        let sent = calls()[before.len()..].replace("list-apps\n", "");
+        assert_eq!(sent, "focus @s1:e3\n", "focused, and no keys");
+        assert_eq!(s.shell.paused.len(), 1, "{:?}", s.shell.paused);
+        let activated = s.shell.asked.last().unwrap() == "activate test.editor";
+        assert_eq!(activated, given_back);
+    }
+    // With nobody at the Mac the same step types, and gives the front back.
+    s.shell.paused.clear();
+    s.shell.fronts = RefCell::new(vec!["test.fixture", "test.fixture", "test.editor"]);
+    s.shell.person = RefCell::new(vec![None, None, Some(Input::Click)]);
+    assert_eq!(statuses(&s.act(&[typing])), [("executed", 2)]);
+    assert!(s.shell.paused.is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn at16_a_turn_is_over_at_40_actions_or_120_seconds_and_an_answer_restarts_the_clock() {
     let dir = std::env::temp_dir().join(format!("clickwing-limits-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
@@ -474,8 +564,14 @@ fn at16_a_turn_is_over_at_40_actions_or_120_seconds_and_an_answer_restarts_the_c
     assert!(s.turn_left().is_ok());
     s.act(&[click("@s1:e2")]);
     assert!(over(&s).contains("no twice"));
+    // Waiting while the person had the Mac is not idling.
     s.begin_turn();
-    s.abort();
+    s.observe("Fixture", None).unwrap();
+    s.last_input = ago(130);
+    s.shell.held = true;
+    assert_eq!(statuses(&s.act(&[click("@s1:e1")])), [("executed", 2)]);
+
+    s.stop.store(true, Ordering::SeqCst);
     assert_eq!(over(&s), "Stopped.");
     fs::remove_dir_all(dir).unwrap();
 }

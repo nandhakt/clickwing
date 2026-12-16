@@ -53,6 +53,14 @@ struct Screenshots {
         try await wait("the end") { !failed.working }
         try await shoot("panel-5-stopped", RequestView(model: failed))
 
+        let paused = model { $0.during = { Thread.sleep(forTimeInterval: 5) } }
+        paused.send("Fill in the form")
+        for line in ["Reading Notes", "Clicked New note"] { paused.progress(line) }
+        paused.pause("You switched to Mail. ClickWing leaves you there, and waits before its next step.")
+        try await shoot("panel-7-paused", RequestView(model: paused))
+        paused.escapeIsGone(because: "ClickWing cannot see you press Escape, because Accessibility is off for it. It goes on by itself once you turn it on.")
+        try await shoot("panel-8-no-escape", RequestView(model: paused))
+
         try await shoot("panel-6-settings-reset", RequestView(model: model { $0.refused = true }))
     }
 
@@ -81,6 +89,8 @@ struct Screenshots {
             $0.target(CGRect(x: frame.minX + 557, y: frame.minY + 344, width: 59, height: 32), in: 1)
             $0.end()
         }
+        try await shot("4-paused") { $0.pill = .paused }
+        try await shot("5-no-escape") { $0.pill = .noEscape }
         try await shot("3-model") {
             $0.add([
                 Shape(kind: .outline, window: 1, place: element(24, 68, 592, 40), text: "The title goes here", items: []),

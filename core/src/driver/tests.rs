@@ -138,6 +138,8 @@ fn only_refs_from_the_newest_snapshot_are_accepted() {
         latency_log: "/nonexistent".into(),
         slow_after: u128::MAX,
         newest: HashMap::new(),
+        stop: Arc::default(),
+        hands: Arc::default(),
     };
     let (snap, facts) = read_snapshot("FixtureApp", data(SNAPSHOT)).unwrap();
     d.newest.insert(
@@ -182,6 +184,8 @@ fn slow_snapshot_line_is_private_and_holds_no_screen_content() {
         latency_log: log.clone(),
         slow_after: 0,
         newest: HashMap::new(),
+        stop: Arc::default(),
+        hands: Arc::default(),
     };
     d.log_slow("FixtureApp", 4, 1_234);
     let line: Value = serde_json::from_str(fs::read_to_string(&log).unwrap().trim()).unwrap();
@@ -239,6 +243,8 @@ fn the_model_reads_whole_trees_capped_by_a_skeleton_and_the_re_read_reads_contro
         latency_log: dir.join("latency.jsonl"),
         slow_after: u128::MAX,
         newest: HashMap::new(),
+        stop: Arc::default(),
+        hands: Arc::default(),
     };
     let s = d.snapshot("FixtureApp", None).unwrap();
     assert!(
@@ -284,6 +290,8 @@ fn a_hung_driver_is_killed_with_its_children_and_never_retried() {
         latency_log: dir.join("latency.jsonl"),
         slow_after: u128::MAX,
         newest: HashMap::new(),
+        stop: Arc::default(),
+        hands: Arc::default(),
     };
     let started = Instant::now();
     let r = d.run_once(&["click", "@s1:e1"], None, Duration::from_secs(1));
@@ -313,6 +321,61 @@ fn a_hung_driver_is_killed_with_its_children_and_never_retried() {
             .count(),
         1
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stop_ends_a_running_command_but_not_a_key_press_and_input_ends_only_real_typing() {
+    let dir = std::env::temp_dir().join(format!("clickwing-stop-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    fs::create_dir_all(&dir).unwrap();
+    let stub = dir.join("stub");
+    fs::write(
+        &stub,
+        "#!/bin/sh\necho call >> \"$0.calls\"\nsleep 1\necho '{\"ok\":true,\"data\":{}}'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let d = Driver {
+        bin: stub.clone(),
+        home: dir.clone(),
+        latency_log: dir.join("latency.jsonl"),
+        slow_after: u128::MAX,
+        newest: HashMap::new(),
+        stop: Arc::default(),
+        hands: Arc::default(),
+    };
+    let (click, press) = (vec!["click", "@s1:e1"], vec!["press", "cmd+s"]);
+    let (headed, quiet) = (vec!["type", "--headed"], vec!["type", "@s1:e1"]);
+    let run = |args: &[&str], during: &dyn Fn()| {
+        d.stop.store(false, Ordering::SeqCst);
+        d.hands.watch();
+        let args = args.to_vec();
+        thread::scope(|s| {
+            let running = s.spawn(|| d.run_once(&args, None, Duration::from_secs(5)));
+            thread::sleep(Duration::from_millis(300));
+            let at = Instant::now();
+            during();
+            let end = running.join().unwrap().map_err(|(e, _)| match e {
+                DriverError::Failed { code, .. } => code,
+                e => panic!("{e:?}"),
+            });
+            (end.err(), at.elapsed() < Duration::from_millis(200))
+        })
+    };
+    let stop = || d.stop.store(true, Ordering::SeqCst);
+    let key = || d.hands.input(crate::hands::Input::Key);
+    assert_eq!(run(&click, &stop), (Some(STOPPED.into()), true));
+    assert_eq!(run(&headed, &stop), (Some(STOPPED.into()), true));
+    assert_eq!(run(&headed, &key), (Some(INPUT.into()), true));
+    assert_eq!(run(&press, &stop).0, None, "the keys come up again");
+    assert_eq!(run(&quiet, &key).0, None, "Background typing is not theirs");
+    // Once stopped, nothing starts, a key press included.
+    let calls = || fs::read_to_string(dir.join("stub.calls")).unwrap();
+    let before = calls();
+    stop();
+    assert!(d.run_once(&press, None, Duration::from_secs(5)).is_err());
+    assert_eq!(calls(), before);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -461,6 +524,8 @@ fn ready_to_type_needs_the_field_focused_not_secure_and_its_window_key() {
         latency_log: dir.join("latency.jsonl"),
         slow_after: u128::MAX,
         newest: HashMap::new(),
+        stop: Arc::default(),
+        hands: Arc::default(),
     };
     snap(r#""focused""#);
     key("w-1");

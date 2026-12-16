@@ -4,7 +4,7 @@ import Observation
 /// What the panel, the menu and the Settings window show. Held in memory only.
 @MainActor @Observable
 final class Model {
-    enum State { case idle, working, waiting }
+    enum State { case idle, working, paused, waiting }
 
     /// `ask_user`: written by the model, so it is drawn as model content.
     struct Question {
@@ -32,8 +32,19 @@ final class Model {
     private(set) var question: Question?
     /// The trusted panel's question: consent, bringing an app forward, or a confirmation.
     private(set) var asking: Asking?
+    /// Why the next step waits, in ClickWing's words.
+    private(set) var pausedBecause: String?
+    /// Why Escape cannot stop the turn. The next step waits for this too.
+    private(set) var noEscape: String?
+    /// Set while a turn runs, if no other app has the stop shortcut.
+    var stopShortcutWorks = false
+
+    @ObservationIgnored private var held: Reply<Bool>?
 
     @ObservationIgnored var needsPerson: () -> Void = {}
+    /// A turn begins, before its first step, or has ended.
+    @ObservationIgnored var turnChanged: () -> Void = {}
+    @ObservationIgnored var gotPaused: (String) -> Void = { _ in }
     /// `asking` is there, or gone.
     @ObservationIgnored var askingChanged: () -> Void = {}
     @ObservationIgnored var shortcutChanged: () -> Void = {}
@@ -44,7 +55,7 @@ final class Model {
         settingsRefused = core.settingsRefused()
     }
 
-    var state: State { question != nil || asking != nil ? .waiting : working ? .working : .idle }
+    var state: State { question != nil || asking != nil ? .waiting : paused != nil ? .paused : working ? .working : .idle }
 
     // MARK: Settings
 
@@ -88,6 +99,7 @@ final class Model {
         (request, lines, answer, problem) = (text, [], nil, nil)
         working = true
         overlay.begin()
+        turnChanged()
         let core = core
         Task {
             let result = await Task.detached(priority: .userInitiated) {
@@ -95,8 +107,10 @@ final class Model {
             }.value
             reply(nil)
             decide(.no)
-            (working, stopping) = (false, false)
+            (working, stopping, pausedBecause, noEscape) = (false, false, nil, nil)
+            release()
             overlay.end()
+            turnChanged()
             switch result {
             case .success(let end) where end.isError: problem = end.text
             case .success(let end): answer = end
@@ -105,14 +119,60 @@ final class Model {
         }
     }
 
-    func stop() {
+    func stop(_ route: StopRoute) {
         guard working else { return }
         stopping = true
-        core.stop()
+        core.stop(by: route.rawValue)
         if asking != nil { logAnswer(.no, from: .stop, .answered) }
         overlay.clearModel()
         reply(nil)
         decide(.no)
+        release()
+    }
+
+    // MARK: Paused
+
+    var paused: String? { working && !stopping ? noEscape ?? pausedBecause : nil }
+
+    /// The person used the Mac themselves: the next step waits until they press Continue.
+    func pause(_ why: String) {
+        guard working, !stopping else { return }
+        pausedBecause = why
+        pauseChanged()
+        gotPaused(why)
+    }
+
+    func escapeIsGone(because why: String) {
+        guard working, !stopping, noEscape != why else { return }
+        noEscape = why
+        pauseChanged()
+        gotPaused(why)
+    }
+
+    func escapeIsBack() {
+        guard noEscape != nil else { return }
+        noEscape = nil
+        pauseChanged()
+    }
+
+    func resume() {
+        pausedBecause = nil
+        pauseChanged()
+    }
+
+    /// Before every step. The answer is whether it had to wait, and comes when it no longer has to.
+    func hold(_ reply: Reply<Bool>) {
+        if paused == nil { reply.give(false) } else { held = reply }
+    }
+
+    private func pauseChanged() {
+        overlay.pill = noEscape != nil ? .noEscape : paused != nil ? .paused : .working
+        if paused == nil { release() }
+    }
+
+    private func release() {
+        held?.give(true)
+        held = nil
     }
 
     func progress(_ line: String) {

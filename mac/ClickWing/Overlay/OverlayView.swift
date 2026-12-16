@@ -32,7 +32,7 @@ struct OverlayView: View {
             }
             if overlay.working, showsPill {
                 Color.clear.overlay(alignment: .top) {
-                    WorkingPill(app: overlay.app).padding(.top, visible.minY - screen.minY + RK.space.s12)
+                    WorkingPill(app: overlay.app, pill: overlay.pill).padding(.top, visible.minY - screen.minY + RK.space.s12)
                 }
             }
         }
@@ -61,10 +61,19 @@ struct OverlayView: View {
 /// Says that a turn is running, and in which app. It cannot be turned off.
 struct WorkingPill: View {
     let app: String?
+    let pill: Overlay.Pill
+
+    private var words: String {
+        let place = app.map { " in \($0)" } ?? ""
+        return switch pill {
+        case .working: "ClickWing is working\(place). Press Escape twice to stop"
+        case .paused: "ClickWing is paused\(place). Press Escape twice to stop"
+        case .noEscape: "ClickWing is paused\(place). Stop it from the menu bar"
+        }
+    }
 
     var body: some View {
-        // M15 adds the double Escape, and the words for it: "Press Escape twice to stop".
-        Text("ClickWing is working\(app.map { " in \($0)" } ?? ""). Stop it from the menu bar.")
+        Text(verbatim: words)
             .type(RK.type.ui, weight: .semibold)
             .foregroundStyle(RK.color.onPrimary)
             .lineLimit(1)

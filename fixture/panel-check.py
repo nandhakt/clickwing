@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-# CLICKWING_TEST_ONLY. The checks of ClickWing's trusted panels that need a person's own clicks:
-# AT-07, AT-08, AT-19, AT-29 and bringing Safari forward. `make panel-check` runs it.
+# CLICKWING_TEST_ONLY. The checks of ClickWing that need a person's own clicks and keys: the
+# trusted panels (AT-07, AT-08, AT-19, AT-29, Safari) and stopping (AT-15). `make panel-check`
+# runs it.
 #
 # A stand-in model on loopback asks for the steps; no plan, key or network is used. It knows one
 # word for each check, typed in ClickWing's request panel, and says here what to do and whether
@@ -94,10 +95,13 @@ def open_sheet():
     return find((yield from observe("FixtureApp")), "Send", "button")
 
 
+def logged_since(since):
+    return [x for x in map(json.loads, LOG.read_text().splitlines()) if x["ts"] >= since * 1000]
+
+
 def answers(since):
     """Who answered a confirmation since then, or tried to, as ClickWing's own log has it."""
-    lines = [json.loads(x) for x in LOG.read_text().splitlines()]
-    return [x for x in lines if x.get("event") == "panel_answer" and x["panel"] == "confirm" and x["ts"] >= since * 1000]
+    return [x for x in logged_since(since) if x.get("event") == "panel_answer" and x["panel"] == "confirm"]
 
 
 def send(want, reason, by):
@@ -183,6 +187,81 @@ def forward(app, field, expect):
     return check
 
 
+def next_item():
+    """A step that changes nothing but a number in FixtureApp, from a fresh look at it."""
+    ref = find((yield from observe("FixtureApp")), "Next item", "button")
+    return (yield from act(op="click", ref=ref))
+
+
+def late_steps(lines, stop):
+    """Steps let through more than 200 ms after the stop."""
+    return [x for x in lines if x.get("decision") in ("allowed", "confirmed") and x["ts"] > stop["ts"] + 200]
+
+
+def stopped_by(route):
+    """AT-15. A stop ends the turn, so nothing more comes from ClickWing: the log has the verdict."""
+    def judge(started, mine):
+        while Model.running is mine:
+            lines = logged_since(started)
+            if stop := next((x for x in lines if x.get("event") == "stopped"), None):
+                time.sleep(2)
+                lines = logged_since(started)
+                steps = sum(x.get("step") == "Click" for x in lines)
+                late = late_steps(lines, stop)
+                print(f"   stopped by {stop['by']} after {steps} steps; {len(late)} steps later than 200 ms", flush=True)
+                Model.running = None
+                print(f"{'PASS' if stop['by'] == route and steps and not late else 'FAIL'}  {Model.word}", flush=True)
+                return
+            time.sleep(0.2)
+
+    def check():
+        threading.Thread(target=judge, args=(time.time(), Model.running), daemon=True).start()
+        bring(NOTES)
+        yield from close_sheet()
+        for _ in range(35):
+            yield from next_item()
+        print("   nobody stopped it", flush=True)
+        return False
+
+    return check
+
+
+def touch():
+    """The person's own input while FixtureApp is in front for typing."""
+    bring(NOTES)
+    yield from close_sheet()
+    page = yield from look("FixtureApp", "Message")
+    result = yield from act(op="type", ref=find(page, "Message"), text=TEXT)
+    back = front() == NOTES
+    print(f"   {status(result)}; front {'given back' if back else 'NOT given back'}", flush=True)
+    return status(result) == "driver_error" and back and (yield from waited())
+
+
+def waited():
+    """The next step waits for the person's Continue."""
+    print("   now press Continue in ClickWing's panel", flush=True)
+    asked = time.time()
+    yield from observe("FixtureApp")
+    print(f"   the next step waited {time.time() - asked:.0f} s", flush=True)
+    return time.time() - asked > 1
+
+
+def switch():
+    """The person's own switch of app stands, even during a step."""
+    started = time.time()
+    bring(NOTES)
+    yield from close_sheet()
+    for _ in range(35):
+        yield from next_item()
+        if moved := next((x for x in logged_since(started) if x.get("event") == "person_switched"), None):
+            time.sleep(1)
+            stayed = front() == moved["front_became"] != NOTES
+            print(f"   the front {'stayed where you put it' if stayed else 'was moved'}", flush=True)
+            return stayed and (yield from waited())
+    print("   no switch was seen during a step: send the word again, and switch a few times", flush=True)
+    return False
+
+
 CHECKS = {
     "confirm": (confirm, "AT-07: answer with Do it. The sheet's Send is outlined. (The first time, ClickWing also asks to use FixtureApp: choose This session.)"),
     "wait": (wait, "AT-07: answer nothing, not even when the panel asks. It cancels itself after 30 seconds."),
@@ -190,6 +269,11 @@ CHECKS = {
     "terminal": (terminal, "AT-19: first type echo hello in a new Terminal window, without Return. Compare the line in the panel with the one in Terminal, then answer as you like."),
     "decline": (forward("FixtureApp", "Message", "denied_by_user"), "AT-29: answer Not now. Nothing is typed."),
     "allow": (forward("FixtureApp", "Message", "executed"), "AT-29: answer Allow. FixtureApp comes forward, the text arrives, and FixtureNotes is in front again."),
+    "escape": (stopped_by("escape"), "AT-15: while ClickWing clicks Next item in FixtureApp again and again, press Escape twice."),
+    "hotkey": (stopped_by("hotkey"), "The same, stopped with Control + Option + Escape."),
+    "menu": (stopped_by("menu"), "The same, stopped with Stop in ClickWing's menu."),
+    "touch": (touch, "AT-29: answer Allow, and at once keep the mouse moving. ClickWing types nothing more, gives the front back and pauses. Then press Continue."),
+    "switch": (switch, "While ClickWing clicks Next item, switch to another app with Command + Tab, or click in one, until ClickWing says it is paused. It must leave you there. Then press Continue."),
     "safari": (forward("Safari", "Message", "executed"), "Safari: first send the word page, which opens the test page in Safari; then bring any other app to the front. Allow Safari, then Allow again."),
 }
 
@@ -278,6 +362,9 @@ def self_test():
     assert logged([*all_three, tried("timer", "cancel", "answered")], 7, "ignored") is True
     for bad in ([], all_three[1:], [*all_three, tried("process", "do_it", "answered")], [*all_three, tried("process", "do_it", pid=8)]):
         assert logged(bad, 7, "ignored") is False
+    lines = [{"decision": d, "ts": ts} for d, ts in (("allowed", 900), ("allowed", 1200), ("aborted", 1900))]
+    assert late_steps(lines, {"ts": 1000}) == []
+    assert len(late_steps([*lines, {"decision": "allowed", "ts": 1201}], {"ts": 1000})) == 1
     server = HTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     sent = json.dumps({"messages": [{"role": "system", "content": "x" * 8000}, {"role": "user", "content": "words"}]})
@@ -294,7 +381,8 @@ for app in ("FixtureApp", "FixtureNotes"):
     if subprocess.run(["pgrep", "-x", app], capture_output=True).returncode == 0:
         sys.exit(f"quit {app} first")
     subprocess.run(["open", "-n", "-g", ROOT / f"build/{app}.app", "--args", "--page", "richtext"])
-print(f"""ClickWing's trusted panels, with your own clicks. Nobody else can press them, by design.
+print(f"""ClickWing's trusted panels and its stops, with your own clicks and keys. Nobody else's
+count, by design.
 
 In ClickWing's Settings, under Engine: turn on Local models, choose Another server, and enter
   Server address  http://localhost:{PORT}/v1

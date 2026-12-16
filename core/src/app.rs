@@ -5,6 +5,7 @@ use crate::bridge_server::{BridgeServer, PeerCheck, TOKEN, new_token};
 use crate::engines::api::{self, Api, ApiConfig, ApiEngine, Key};
 use crate::engines::claude_code::{self, ClaudeCode, Config};
 use crate::engines::{Engine, EngineError, Status, TurnEnd, keys};
+use crate::hands::{Hands, Input};
 use crate::log::{self, ActionLog};
 use crate::policy::{self, SELF_BUNDLE_ID};
 use crate::session::{Session, Shell};
@@ -42,6 +43,7 @@ pub struct App<S: Shell + Clone + Send + 'static> {
     refused: bool,
     live: Mutex<Option<Live<S>>>,
     stop: Arc<AtomicBool>,
+    hands: Arc<Hands>,
     /// The apps allowed with "This session": until ClickWing quits, whatever engine runs.
     granted: Arc<Mutex<Vec<(String, String)>>>,
     /// The running turn's log, for what the app itself reports: the session is busy meanwhile.
@@ -92,6 +94,7 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
             refused,
             live: Mutex::new(None),
             stop: Arc::default(),
+            hands: Arc::default(),
             granted: Arc::default(),
             log: Mutex::default(),
         })
@@ -201,9 +204,18 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
             "source": source, "source_pid": pid, "source_bundle_id": bundle_id, "outcome": outcome }));
     }
 
-    /// Stops the turn. Never waits: the gate refuses the next step, and the engine ends.
-    pub fn stop(&self) {
-        self.stop.store(true, Ordering::SeqCst);
+    /// Stops the turn. Never waits: the gate refuses the next step, the running one is ended
+    /// and the engine stops. `by` is the route, for the log: `escape`, `hotkey`, `menu`,
+    /// `panel` or `quit`. Call it from any thread.
+    pub fn stop(&self, by: &str) {
+        if !self.stop.swap(true, Ordering::SeqCst) {
+            lock(&self.log).write(json!({ "event": "stopped", "by": by }));
+        }
+    }
+
+    /// The person used the real keyboard or pointer. Call it from any thread.
+    pub fn person_input(&self, input: Input) {
+        self.hands.input(input);
     }
 
     /// Shuts an engine down once it has had no turn for 10 minutes. The app calls it about
@@ -218,7 +230,7 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
 
     /// At quit: ends a running turn, stops the engine and empties the working folder.
     pub fn shut_down(&self) {
-        self.stop();
+        self.stop.store(true, Ordering::SeqCst);
         for _ in 0..30 {
             if let Some(mut live) = self.try_live() {
                 *live = None;
@@ -256,6 +268,7 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
             policy::Settings::default(),
         )?;
         session.stop = self.stop.clone();
+        session.hands = self.hands.clone();
         session.granted = self.granted.clone();
         session.log.path = Some(self.paths.logs.join("actions.jsonl"));
         session.log.engine = choice.engine.name().into();

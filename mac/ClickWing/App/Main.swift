@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var trusted: TrustedPanel?
     private var settings: SettingsWindow?
     private var hotKey: HotKey?
+    private var stopKey: HotKey?
+    private var killSwitch: KillSwitch?
     private var resting: Timer?
 
     func applicationDidFinishLaunching(_: Notification) {
@@ -39,18 +41,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shell.model = model
         let settings = SettingsWindow(model: model)
         let panel = RequestPanel(model: model) { settings.show() }
-        menuBar = MenuBar(model: model, openPanel: panel.show) { settings.show($0) }
-        hotKey = HotKey { panel.toggle() }
+        menuBar = MenuBar(model: model, openPanel: { panel.show() }) { settings.show($0) }
+        hotKey = HotKey(1) { panel.toggle() }
+        stopKey = HotKey(2) { [weak model] in model?.stop(.hotkey) }
+        killSwitch = KillSwitch(model: model)
+        model.turnChanged = { [weak self] in self?.guardTurn() }
+        model.gotPaused = { why in
+            panel.show(takingKeys: false)
+            NSAccessibility.post(
+                element: NSApp as Any, notification: .announcementRequested,
+                userInfo: [.announcement: "ClickWing is paused. \(why)", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
         overlay = OverlayWindows(model.overlay)
         trusted = TrustedPanel(model: model)
         (self.model, self.panel, self.settings) = (model, panel, settings)
-        model.needsPerson = panel.show
+        model.needsPerson = { panel.show() }
         model.shortcutChanged = { [weak self] in self?.listen() }
         listen()
         // Claude Code is shut down after 10 minutes without a turn.
         resting = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [core = model.core] _ in core.rest() }
         if model.settingsRefused { settings.show() }
         NSApp.mainMenu = editMenu()
+    }
+
+    /// The ways to stop a turn are there for exactly as long as it runs.
+    private func guardTurn() {
+        guard let model else { return }
+        if model.working {
+            killSwitch?.begin()
+            model.stopShortcutWorks = stopKey?.register(.stop) == true
+        } else {
+            killSwitch?.end()
+            stopKey?.unregister()
+            model.stopShortcutWorks = false
+        }
     }
 
     private func listen() {
@@ -60,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
         guard let core = model?.core else { return .terminateNow }
-        model?.stop()
+        model?.stop(.quit)
         // Not on the main thread: a running turn may need it to end.
         Task.detached {
             core.shutDown()

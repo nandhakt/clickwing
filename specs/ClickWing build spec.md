@@ -210,8 +210,8 @@ When bringing forward:
 - If allowed, the shell brings the app and the field's window to the front (`NSRunningApplication` or Launch Services; the driver's `focus-window` cannot bring Safari forward), and the core focuses the field.
 - Pre-typing check, right before keys are sent: the app is frontmost, its window is the key window, the field is focused, and a fresh read matches the target (role, label, frame) and is not secure. If any part fails, nothing is sent and the step returns `driver_error`.
 - The whole text goes in one call of real key events (`type --headed --stdin`), keyboard only, never one key at a time.
-- Any hardware key press, or pointer movement beyond 25 px, during the step stops it (Kill switch).
-- Afterwards the core gives the front back to the app that had it, whatever happened. The working pill shows throughout.
+- Any hardware key press or click, or pointer movement beyond 25 px, while the app is in front for the step stops it (Kill switch).
+- Afterwards the core gives the front back to the app that had it, whatever happened, unless the person switched app meanwhile. The working pill shows throughout.
 - Every gate rule still applies to the typed text: line breaks, consequential words, the caution rule, secure fields and confirmation.
 
 ### Confirmation panel
@@ -659,12 +659,14 @@ While a turn is active a pill reads "ClickWing is working in Mail. Press Escape 
 
 ### Kill switch
 
-- A session-level, listen-only `CGEventTap` watches key-down and mouse-moved events. It needs only the Accessibility grant: in phase 0's key test it received every hardware key press with Input Monitoring not granted. Only hardware events count: source process ID zero.
+- A session-level, listen-only `CGEventTap` watches key presses, clicks and pointer movement, only while a turn runs, on a thread of its own, so that a busy app cannot delay a stop. It keeps no key and no position. It needs only the Accessibility grant: in phase 0's key test it received every hardware key press with Input Monitoring not granted. Only hardware events count: source process ID zero.
 - Two Escape presses within 1,000 ms call `core.abort()`. Escape is not swallowed; the app underneath still receives it.
-- `abort()` sets an atomic flag that the gate checks before every step, empties the action queue, cancels any open confirmation, interrupts the engine and clears the model layer.
-- Three more routes call the same function: the Stop menu item, a system-registered hotkey that does not depend on the tap, and the spoken word "stop".
-- Watchdog: if macOS disables the tap, re-enable it. If it is not back within 1 second, pause automation and say why.
-- While ClickWing has an app in front to type (Bringing an app forward to type), any hardware key press or pointer movement beyond 25 px stops the step and gives the front back. In Drive mode (1.1), hardware mouse movement beyond 25 px pauses the turn.
+- `abort()` sets an atomic flag that the gate checks before every step, ends a driver command that is running (except a key press, which is over in a moment and whose keys must come up again), empties the action queue, cancels any open confirmation, interrupts the engine and clears the model layer. The action log gets a line that says which route stopped the turn.
+- Three more routes call the same function: the Stop menu item, a system-registered hotkey that does not depend on the tap (Control + Option + Escape, registered only while a turn runs), and the spoken word "stop".
+- Watchdog: if macOS disables the tap, re-enable it. If it is not back within 1 second, pause automation and say why. It goes on by itself once the tap is back. A turn that starts without the tap is paused from its first step.
+- **Paused** means that the next step waits, not that the turn is over. The request panel says why, without taking the keyboard, and offers Continue and Stop. While the tap is down there is no Continue, as the turn goes on by itself. Continue is input from the person, so the turn clock starts again.
+- **The person's own switch of app stands.** When a step ends with another app in front, the focus guard gives the front back, unless the person moved it: there was a hardware click or an app-switching key (Command + Tab, Control + an arrow) during the step, or any hardware input and the app now in front is not the step's. Then the front stays where the person put it and the turn is paused. Switching between steps changes nothing: each step takes the app then in front as the person's.
+- While ClickWing has an app in front to type (Bringing an app forward to type), any hardware key press, click or pointer movement beyond 25 px stops the step, gives the front back (unless the person switched app) and pauses the turn. The step returns `driver_error` with the error `INPUT`, and part of the text may have been typed. In Drive mode (1.1), hardware mouse movement beyond 25 px pauses the turn.
 
 ### Onboarding
 
@@ -709,7 +711,7 @@ ClickWing keeps no screen content after a turn ends and never stores audio or tr
 
 Rules:
 
-- **Action log.** One line per gate decision: time, turn ID, engine, app bundle ID, step type, tier, rule ID, decision. One line for each answer to a consent, bring-forward or confirmation panel, and each attempt at one: time, turn ID, engine, which panel, which button, where it came from (hardware, another process with its process ID and bundle ID, the accessibility API, the panel's own timer, or Stop) and whether it counted. At most 100 refused attempts are written for one panel, so that another program cannot push the rest of the log out. No labels, typed text or screen content, and no setting that adds them. Mode 0600, rotated at 7 days or 10 MB, with a Clear logs button.
+- **Action log.** One line per gate decision: time, turn ID, engine, app bundle ID, step type, tier, rule ID, decision. One line for each answer to a consent, bring-forward or confirmation panel, and each attempt at one: time, turn ID, engine, which panel, which button, where it came from (hardware, another process with its process ID and bundle ID, the accessibility API, the panel's own timer, or Stop) and whether it counted. One line for a stop, with its route, and one when the person's own switch of app was left alone. At most 100 refused attempts are written for one panel, so that another program cannot push the rest of the log out. No labels, typed text or screen content, and no setting that adds them. Mode 0600, rotated at 7 days or 10 MB, with a Clear logs button.
 - **Latency log.** Timings and counts only.
 - **Harness side.** Claude Code runs with session saving off. The phase 5 audit lists any files it still writes, and the README repeats that list.
 - **Driver side.** The driver's ref maps are the one place screen content touches the disk. They sit in `run/driver/` (mode 0700, files 0600) and are deleted after every turn, at quit and at launch.

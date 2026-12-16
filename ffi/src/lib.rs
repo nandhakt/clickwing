@@ -4,6 +4,7 @@
 use clickwing_core::annotate::{Area, Place, Shape, ShapeKind};
 use clickwing_core::app::{self, App, Paths};
 use clickwing_core::engines::Status;
+use clickwing_core::hands::Input;
 use clickwing_core::session::{Confirmation, Consent, DefaultButton, Facts, Shell};
 use clickwing_core::settings::{AppEntry, AppSettings, EngineId, Mode};
 use std::collections::HashMap;
@@ -123,6 +124,14 @@ pub struct Confirmation {
     pub target: Option<Area>,
 }
 
+#[uniffi::remote(Enum)]
+pub enum Input {
+    Key,
+    Switch,
+    Click,
+    Move { x: f64, y: f64 },
+}
+
 #[derive(uniffi::Enum)]
 pub enum EngineState {
     Ready,
@@ -177,6 +186,8 @@ pub trait MacShell: Send + Sync {
     fn frontmost(&self) -> Option<String>;
     fn allow_forward(&self, app: String) -> bool;
     fn bring_forward(&self, app: String, element: Element) -> bool;
+    fn pause(&self, why: String);
+    fn hold(&self) -> bool;
     fn ask(&self, question: String, choices: Vec<String>) -> Option<String>;
     fn progress(&self, line: String);
     fn working(&self, app: String, window: Option<u32>);
@@ -218,6 +229,12 @@ impl Shell for Forward {
     }
     fn bring_forward(&mut self, app: &str, facts: &Facts) -> bool {
         self.0.bring_forward(app.into(), facts.into())
+    }
+    fn pause(&mut self, why: &str) {
+        self.0.pause(why.into())
+    }
+    fn hold(&mut self) -> bool {
+        self.0.hold()
     }
     fn ask(&mut self, question: &str, choices: &[String]) -> Option<String> {
         self.0.ask(question.into(), choices.to_vec())
@@ -306,8 +323,11 @@ impl Core {
         self.0
             .log_answer(&panel, &button, &source, pid, bundle, &outcome)
     }
-    pub fn stop(&self) {
-        self.0.stop()
+    pub fn stop(&self, by: String) {
+        self.0.stop(&by)
+    }
+    pub fn person_input(&self, input: Input) {
+        self.0.person_input(input)
     }
     pub fn rest(&self) {
         self.0.rest()

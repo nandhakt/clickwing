@@ -63,9 +63,9 @@ struct ModelTests {
 
         model.send("open it")
         try await wait("the question") { model.question != nil }
-        model.stop()
+        model.stop(.menu)
         try await wait("the end") { !model.working }
-        #expect(answers == ["b", nil] && core.stops == 1)
+        #expect(answers == ["b", nil] && core.stops == ["menu"])
     }
 
     @Test func everyControlHasSomethingToRead() {

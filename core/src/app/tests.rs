@@ -89,6 +89,13 @@ fn an_engine_that_cannot_run_says_why_and_the_working_folder_is_emptied() {
         assert!(line.contains(part), "{line}");
     }
 
+    // A stop is written once, with the route that came first.
+    app.stop("escape");
+    app.stop("menu");
+    let log = fs::read_to_string(dir.join("logs/actions.jsonl")).unwrap();
+    assert!(log.contains(r#""event":"stopped""#) && log.contains(r#""by":"escape""#));
+    assert!(!log.contains("menu"), "{log}");
+
     let off = why(|s| s.engine = EngineId::LmStudio);
     assert!(off.contains("Local models are off"), "{off}");
     let model = why(|s| s.local_models = true);

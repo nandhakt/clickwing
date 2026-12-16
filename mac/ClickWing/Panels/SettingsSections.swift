@@ -222,6 +222,18 @@ struct ShortcutsSection: View {
             }
         }
         Card {
+            HStack(spacing: RK.space.s12) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Stop ClickWing").type(RK.type.ui).foregroundStyle(RK.color.ink)
+                    Text("Press Escape twice, or these keys. They cannot be changed.")
+                        .type(RK.component.helpText).foregroundStyle(RK.color.inkMuted)
+                }
+                Spacer(minLength: 0)
+                Text(Shortcut.stop.label).type(RK.type.code).foregroundStyle(RK.color.inkSecondary)
+                    .accessibilityLabel("Control Option Escape")
+            }
+        }
+        Card {
             SwitchRow(
                 label: "Open ClickWing at login", description: "It stays in the menu bar and waits.",
                 on: Binding(get: { atLogin }, set: { setLogin($0) }))
@@ -258,7 +270,7 @@ struct ShortcutRecorder: View {
 
     private func listen() {
         listener = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if let new = Shortcut(event) {
+            if let new = Shortcut(event), new != .stop {
                 save(new)
                 stop()
             } else if event.keyCode == kVK_Escape {

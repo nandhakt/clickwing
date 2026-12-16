@@ -34,6 +34,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let state = switch model.state {
         case .idle: "Ready"
         case .working: "Working"
+        case .paused: "Paused"
         case .waiting: "Waiting for you"
         }
         var items = [note(state)]
@@ -43,6 +44,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         ask.subtitle = model.settings.shortcut.label
         let stop = NSMenuItem(title: "Stop", action: #selector(stopTurn), keyEquivalent: ".")
         stop.isEnabled = model.working
+        if model.stopShortcutWorks { stop.subtitle = Shortcut.stop.label }
         items += [ask, stop, .separator()]
         for (mode, title, what) in [
             (Mode.background, "Background", "Works without taking over the screen"),
@@ -81,7 +83,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     }
 
     @objc private func showPanel() { openPanel() }
-    @objc private func stopTurn() { model.stop() }
+    @objc private func stopTurn() { model.stop(.menu) }
     @objc private func showAllowed() { openSettings(.allowed) }
     @objc private func showSettings() { openSettings(.engine) }
     @objc private func quit() { NSApp.terminate(nil) }

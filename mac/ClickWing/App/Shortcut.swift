@@ -10,6 +10,9 @@ struct Shortcut: Equatable {
         (.control, controlKey, "⌃"), (.option, optionKey, "⌥"), (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘"),
     ]
 
+    /// Stops a turn without the event tap. Fixed: it has to be the same when it is needed.
+    static let stop = Shortcut(key: UInt32(kVK_Escape), modifiers: UInt32(controlKey | optionKey))
+
     init(key: UInt32, modifiers: UInt32) { (self.key, self.modifiers) = (key, modifiers) }
 
     /// Nil unless it has Control, Option or Command: a plain key would be lost to every app.
@@ -25,7 +28,7 @@ struct Shortcut: Equatable {
 
     private var keyName: String {
         let named = [
-            kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Escape: "⎋", kVK_Delete: "⌫",
+            kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Escape: "Esc", kVK_Delete: "⌫",
             kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
         ]
         if let name = named[Int(key)] { return name }
@@ -45,33 +48,45 @@ struct Shortcut: Equatable {
     }
 }
 
-/// The request panel's shortcut, registered with macOS: it works in every app and needs no
-/// permission.
+/// A shortcut registered with macOS: it works in every app and needs no permission.
 @MainActor
 final class HotKey {
     private var registered: EventHotKeyRef?
+    private let id: UInt32
     private let pressed: () -> Void
 
-    init(_ pressed: @escaping () -> Void) {
-        self.pressed = pressed
+    init(_ id: UInt32, _ pressed: @escaping () -> Void) {
+        (self.id, self.pressed) = (id, pressed)
         var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         // Kept for as long as the app runs, so the pointer to it stays good.
         InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, me in
+            { _, event, me in
                 guard let me else { return noErr }
+                // Every HotKey hears of every one. The wrong one passes it on.
+                var which = EventHotKeyID()
+                GetEventParameter(
+                    event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                    MemoryLayout<EventHotKeyID>.size, nil, &which)
                 let key = Unmanaged<HotKey>.fromOpaque(me).takeUnretainedValue()
-                MainActor.assumeIsolated { key.pressed() }
-                return noErr
+                return MainActor.assumeIsolated {
+                    guard which.id == key.id else { return OSStatus(eventNotHandledErr) }
+                    key.pressed()
+                    return noErr
+                }
             }, 1, &kind, Unmanaged.passRetained(self).toOpaque(), nil)
     }
 
     /// False when another app has it.
     func register(_ shortcut: Shortcut) -> Bool {
-        if let registered { UnregisterEventHotKey(registered) }
-        registered = nil
-        let id = EventHotKeyID(signature: OSType(bitPattern: Int32(0)), id: 1)
+        unregister()
+        let id = EventHotKeyID(signature: 0, id: id)
         return RegisterEventHotKey(
             shortcut.key, shortcut.modifiers, id, GetApplicationEventTarget(), 0, &registered) == noErr
+    }
+
+    func unregister() {
+        if let registered { UnregisterEventHotKey(registered) }
+        registered = nil
     }
 }

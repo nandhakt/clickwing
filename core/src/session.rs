@@ -5,8 +5,9 @@
 //! (gate step 5) and runs it. Nothing else in the crate can reach the driver.
 
 use crate::annotate::{Area, MAX_ON_SCREEN, Overlay, Place, Shape, ShapeKind};
-use crate::driver::{Driver, DriverError, Step};
+use crate::driver::{Driver, DriverError, INPUT, STOPPED, Step};
 pub use crate::driver::{Facts, Snapshot};
+use crate::hands::Hands;
 use crate::log::{ActionLog, now_ms};
 use crate::policy::{
     Action, Decision, MAX_ACTIONS, MAX_IDLE_SECS, Op, Refusal, Settings, Target, Turn, classify,
@@ -81,6 +82,12 @@ pub trait Shell {
     /// Bring the app to the front and raise the window holding this element. Never the
     /// driver: the shell activates. False if it could not.
     fn bring_forward(&mut self, app: &str, facts: &Facts) -> bool;
+    /// The turn is paused from the next step on, and why, for the person. Returns at once.
+    fn pause(&mut self, _why: &str) {}
+    /// Asked before every step. Waits while the turn is paused, and says whether it had to.
+    fn hold(&mut self) -> bool {
+        false
+    }
     /// `ask_user`: the question and up to 4 choices. None when dismissed.
     fn ask(&mut self, question: &str, choices: &[String]) -> Option<String>;
     /// One line for the request panel, such as "Reading Mail". Shown, never kept.
@@ -146,8 +153,8 @@ pub struct StepResult {
     /// The driver's error code for `driver_error`, such as `TIMEOUT`.
     pub error: Option<String>,
     /// Why a step was refused as invalid (`rich_text`, `focus_web`); `focus_moved` when the
-    /// step took the front and the core gave it back; `brought_forward` when it typed with
-    /// the app in front. Not in the tool result: DECISIONS.md, D17 and D18.
+    /// step took the front and the core gave it back; `person_switched` when the person moved
+    /// it, so it stayed; `brought_forward` when it typed with the app in front. Not in the tool result: DECISIONS.md, D17 and D18.
     pub note: Option<&'static str>,
 }
 
@@ -167,6 +174,8 @@ pub struct Session<S: Shell> {
     /// Set from any thread to stop the turn, without waiting for a step that is running.
     /// Whoever sets it clears it before the next turn.
     pub stop: Arc<AtomicBool>,
+    /// What the person does meanwhile, from the app's event tap.
+    pub hands: Arc<Hands>,
     /// (bundle ID, signing team) of the apps allowed with "This session".
     pub granted: Arc<Mutex<Vec<(String, String)>>>,
     /// The ref the current step acts on, and the model's reason, for the confirmation panel.
@@ -198,6 +207,7 @@ impl<S: Shell> Session<S> {
             dry_run: false,
             log: ActionLog::default(),
             stop: Arc::default(),
+            hands: Arc::default(),
             granted: Arc::default(),
             on: None,
             reason: None,
@@ -217,6 +227,7 @@ impl<S: Shell> Session<S> {
     /// The person spoke or typed: a new turn starts with nothing on disk and fresh limits.
     pub fn begin_turn(&mut self) {
         self.end_turn();
+        (self.driver.stop, self.driver.hands) = (self.stop.clone(), self.hands.clone());
         self.turn = Turn::default();
         self.log.turn = now_ms();
         self.recent.clear();
@@ -333,10 +344,6 @@ impl<S: Shell> Session<S> {
         }
     }
 
-    pub fn abort(&mut self) {
-        self.turn.aborted = true;
-    }
-
     /// Reads an app, or the region under `root` (a ref from its newest tree), if the gate
     /// allows it. The app then counts as read for the caution rule.
     pub fn observe(&mut self, app: &str, root: Option<&str>) -> Result<Snapshot, StepResult> {
@@ -351,6 +358,7 @@ impl<S: Shell> Session<S> {
         self.shell.progress(&format!("Reading {}", shown(app)));
         let snap = self.driver.snapshot(app, root).map_err(|e| match e {
             DriverError::Stale { .. } => plain(Status::Stale),
+            DriverError::Failed { code, .. } if code == STOPPED => plain(Status::Aborted),
             DriverError::Failed { code, .. } => StepResult {
                 error: Some(code),
                 ..plain(Status::DriverError)
@@ -491,6 +499,7 @@ impl<S: Shell> Session<S> {
             return (changed, fresh, Some(app));
         }
         // Background mode: no step may take the front. Activate is the one that means to.
+        let started = Instant::now();
         let front = (op != Op::Activate)
             .then(|| self.shell.frontmost())
             .flatten();
@@ -513,7 +522,18 @@ impl<S: Shell> Session<S> {
         };
         // Counted once it ran, so a second look by the gate sees the counts the first did.
         self.count();
-        let note = front.and_then(|f| self.give_back_front(f, op, target.forward));
+        let note = front.and_then(|f| self.give_back_front(f, op, &target, started));
+        let code = match &outcome {
+            Ok(Err(DriverError::Failed { code, .. })) => code.as_str(),
+            _ => "",
+        };
+        if code == INPUT && note != Some("person_switched") {
+            self.shell.pause(&format!(
+                "You used the keyboard or pointer while ClickWing was typing in {}, so it \
+                 stopped. Part of the text may be there.",
+                shown(&app)
+            ));
+        }
         let done = |status, error| StepResult {
             status,
             tier,
@@ -526,6 +546,9 @@ impl<S: Shell> Session<S> {
             Err(refused) => (refused, None, Some(app)),
             Ok(Ok(())) => (done(Status::Executed, None), None, Some(app)),
             Ok(Err(DriverError::Stale { fresh })) => (done(Status::Stale, None), fresh, Some(app)),
+            Ok(Err(DriverError::Failed { code, .. })) if code == STOPPED => {
+                (done(Status::Aborted, None), None, Some(app))
+            }
             Ok(Err(DriverError::Failed { code, .. })) => {
                 (done(Status::DriverError, Some(code)), None, Some(app))
             }
@@ -573,7 +596,9 @@ impl<S: Shell> Session<S> {
             }
             self.decide(a, t, confirmed)?;
         }
-        Ok(self.type_forward(app, field, text, &t.bundle_id))
+        let typed = self.type_forward(app, field, text, &t.bundle_id);
+        self.hands.unwatch();
+        Ok(typed)
     }
 
     /// Ok(true) when the re-read shows the field's text plus the new text. Ok(false) when the
@@ -640,6 +665,8 @@ impl<S: Shell> Session<S> {
         if !self.shell.bring_forward(app, &facts) {
             return Err(not("FORWARD", "could not bring the app forward"));
         }
+        // From here to the last key, the person's own input ends the step.
+        self.hands.watch();
         self.driver.act(&Step::Focus(target.into()))?;
         // The app is in front, its window is the key window and the field has focus. The
         // re-read inside `act` then checks the target itself just before the keys go.
@@ -654,11 +681,35 @@ impl<S: Shell> Session<S> {
     }
 
     /// If a step moved another app to the front, puts the one that was there back and logs
-    /// it. After bringing forward to type, that is expected.
-    fn give_back_front(&mut self, was: String, op: Op, forward: bool) -> Option<&'static str> {
+    /// it. After bringing forward to type, that is expected. A switch the person made stands,
+    /// and the turn is paused.
+    // ponytail: told apart by time and kind of input. A click in the person's own app while a
+    // step takes the front counts as theirs: the turn pauses and says so. The app under each
+    // click would settle it.
+    fn give_back_front(
+        &mut self,
+        was: String,
+        op: Op,
+        target: &Target,
+        started: Instant,
+    ) -> Option<&'static str> {
+        let forward = target.forward;
         let now = self.shell.frontmost();
         if now.as_deref() == Some(was.as_str()) {
             return forward.then_some("brought_forward");
+        }
+        let elsewhere = now.as_deref() != Some(target.bundle_id.as_str());
+        if self.hands.switched_since(started) || elsewhere && self.hands.used_since(started) {
+            self.log.write(
+                json!({ "event": "person_switched", "step": format!("{op:?}"),
+                "front_was": was, "front_became": now, "restored": false }),
+            );
+            let name = now.and_then(|n| self.driver.app_name(&n));
+            self.shell.pause(&format!(
+                "You switched to {}. ClickWing leaves you there, and waits before its next step.",
+                shown(name.as_deref().unwrap_or("another app"))
+            ));
+            return Some("person_switched");
         }
         let restored = self.shell.activate(&was);
         let event = if forward {
@@ -706,6 +757,9 @@ impl<S: Shell> Session<S> {
         confirmed: bool,
     ) -> Result<(u8, Option<String>, bool), StepResult> {
         loop {
+            if self.shell.hold() {
+                self.last_input = Instant::now();
+            }
             self.turn.aborted |= self.stop.load(Ordering::SeqCst);
             self.turn.idle_secs = self.last_input.elapsed().as_secs() as u32;
             let second_ago = Instant::now() - Duration::from_secs(1);

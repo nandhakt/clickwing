@@ -106,7 +106,7 @@ struct TrustedPanelTests {
     @Test func escapeAndCancelDeclineAtOnce() async throws {
         #expect(try await ask(Self.confirm) { panel, _ in panel.sendEvent(Self.key(kVK_Escape)) } == false)
         #expect(try await ask(Self.confirm) { panel, _ in try click("Cancel", in: panel) } == false)
-        #expect(try await ask(Self.confirm) { _, model in model.stop() } == false)
+        #expect(try await ask(Self.confirm) { _, model in model.stop(.menu) } == false)
         #expect(core.answers == ["hardware 0", "hardware 0", "stop"].map { "confirm cancel \($0) answered" })
     }
 
