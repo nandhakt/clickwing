@@ -61,7 +61,10 @@ struct RequestView: View {
             header.zIndex(1)
             entry
             if model.settingsRefused { RefusedCallout(model: model) }
-            if !model.request.isEmpty { turn }
+            if !model.request.isEmpty {
+                Rectangle().fill(RK.color.line).frame(height: RK.component.borderWidth)
+                TurnBlock(model: model)
+            }
         }
         .padding(RK.space.s16)
         .frame(width: Metrics.panelWidth)
@@ -109,9 +112,14 @@ struct RequestView: View {
         text = ""
     }
 
-    private var turn: some View {
+}
+
+/// The request, its steps, and how it ended or what it waits for.
+struct TurnBlock: View {
+    let model: Model
+
+    var body: some View {
         VStack(alignment: .leading, spacing: RK.space.s12) {
-            Rectangle().fill(RK.color.line).frame(height: RK.component.borderWidth)
             Text(verbatim: model.request).type(RK.type.ui, weight: .semibold).foregroundStyle(RK.color.ink)
                 .lineLimit(2)
             if !model.lines.isEmpty { steps }
@@ -205,7 +213,7 @@ struct ProblemCallout: View {
 
     var body: some View {
         Callout(kind: .notice, title: "The request did not finish", text: problem) {
-            if problem.contains("Accessibility") { OpenAccessibility() }
+            if problem.contains(Access.pane) { OpenPane(pane: .accessibility) }
         }
     }
 }
@@ -220,20 +228,10 @@ struct PausedCallout: View {
         Callout(kind: .notice, title: "Paused", text: why) {
             if model.noEscape == nil {
                 Button("Continue", action: model.resume).buttonStyle(.rkSecondary)
-            } else if why.contains("Accessibility") {
-                OpenAccessibility()
+            } else if why.contains(Access.pane) {
+                OpenPane(pane: .accessibility)
             }
         }
-    }
-}
-
-private struct OpenAccessibility: View {
-    var body: some View {
-        Button("Open System Settings") {
-            let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-            if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
-        }
-        .buttonStyle(.rkSecondary)
     }
 }
 

@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var overlay: OverlayWindows?
     private var trusted: TrustedPanel?
     private var settings: SettingsWindow?
+    private var setup: SetupWindow?
     private var hotKey: HotKey?
     private var stopKey: HotKey?
     private var killSwitch: KillSwitch?
@@ -30,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let shell = SystemShell()
         let model: Model
         do {
-            model = Model(core: try Core.atHome(shell: shell))
+            model = Model(core: try Core.atHome(shell: shell), access: Access())
         } catch {
             let alert = NSAlert()
             alert.messageText = "ClickWing could not start"
@@ -41,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shell.model = model
         let settings = SettingsWindow(model: model)
         let panel = RequestPanel(model: model) { settings.show() }
-        menuBar = MenuBar(model: model, openPanel: { panel.show() }) { settings.show($0) }
+        menuBar = MenuBar(model: model, openPanel: { panel.show() }) { settings.show($0) } openSetup: { [weak self] in self?.setup?.show() }
         hotKey = HotKey(1) { panel.toggle() }
         stopKey = HotKey(2) { [weak model] in model?.stop(.hotkey) }
         killSwitch = KillSwitch(model: model)
@@ -60,7 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         listen()
         // Claude Code is shut down after 10 minutes without a turn.
         resting = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [core = model.core] _ in core.rest() }
-        if model.settingsRefused { settings.show() }
+        model.openPractice = Self.openPractice
+        setup = SetupWindow(model: model) { panel.show() }
+        if model.settingsRefused { settings.show() } else if SetupWindow.isDue { setup?.show() }
         NSApp.mainMenu = editMenu()
     }
 
@@ -75,6 +78,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stopKey?.unregister()
             model.stopShortcutWorks = false
         }
+    }
+
+    /// An empty page in TextEdit, behind setup. Without a page TextEdit may open with its file dialog.
+    private static func openPractice() {
+        let page = FileManager.default.temporaryDirectory.appending(path: "ClickWing practice.txt")
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit"),
+            (try? Data().write(to: page)) != nil
+        else { return }
+        let how = NSWorkspace.OpenConfiguration()
+        how.activates = false
+        NSWorkspace.shared.open([page], withApplicationAt: app, configuration: how)
     }
 
     private func listen() {

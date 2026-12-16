@@ -62,7 +62,7 @@ final class KillSwitch {
     private static var why: String {
         AXIsProcessTrusted()
             ? "macOS turned off the part of ClickWing that sees you press Escape. ClickWing goes on by itself once it is back."
-            : "ClickWing cannot see you press Escape, because Accessibility is off for it. It goes on by itself once you turn it on."
+            : "ClickWing cannot see you press Escape, because \(Access.pane) is off for it. It goes on by itself once you turn it on."
     }
 }
 

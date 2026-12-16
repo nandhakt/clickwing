@@ -8,9 +8,13 @@ final class MenuBar: NSObject, NSMenuDelegate {
     private let model: Model
     private let openPanel: () -> Void
     private let openSettings: (SettingsSection) -> Void
+    private let openSetup: () -> Void
 
-    init(model: Model, openPanel: @escaping () -> Void, openSettings: @escaping (SettingsSection) -> Void) {
-        (self.model, self.openPanel, self.openSettings) = (model, openPanel, openSettings)
+    init(
+        model: Model, openPanel: @escaping () -> Void, openSettings: @escaping (SettingsSection) -> Void,
+        openSetup: @escaping () -> Void
+    ) {
+        (self.model, self.openPanel, self.openSettings, self.openSetup) = (model, openPanel, openSettings, openSetup)
         super.init()
         let icon = NSImage(named: "Logo/menubar")
         icon?.size = NSSize(width: RK.component.menuBarIcon, height: RK.component.menuBarIcon)
@@ -70,6 +74,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         items += [
             NSMenuItem(title: "Allowed apps…", action: #selector(showAllowed), keyEquivalent: ""),
             NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ","),
+            NSMenuItem(title: "Set up ClickWing…", action: #selector(showSetup), keyEquivalent: ""),
             .separator(),
             NSMenuItem(title: "Quit ClickWing", action: #selector(quit), keyEquivalent: "q"),
         ]
@@ -86,6 +91,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     @objc private func stopTurn() { model.stop(.menu) }
     @objc private func showAllowed() { openSettings(.allowed) }
     @objc private func showSettings() { openSettings(.engine) }
+    @objc private func showSetup() { openSetup() }
     @objc private func quit() { NSApp.terminate(nil) }
     @objc private func setMode(_ item: NSMenuItem) {
         if let mode = item.representedObject as? Mode { model.change { $0.mode = mode } }

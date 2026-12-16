@@ -101,6 +101,37 @@ struct Screenshots {
         }
     }
 
+    /// Every step of setup, before and after what it asks for.
+    @Test func setup() async throws {
+        func shot(_ name: String, _ step: SetupStep, _ access: Access = Access(accessibility: true), _ change: (FakeCore) -> Void = { _ in }) async throws {
+            let core = FakeCore()
+            change(core)
+            let model = Model(core: core, access: access)
+            await model.checkEngine()
+            try await shoot("setup-\(name)", SetupView(model: model, step: step))
+        }
+        try await shot("1-welcome", .welcome)
+        try await shot("2-engine", .engine)
+        try await shot("3-accessibility-off", .accessibility, Access(accessibility: false))
+        try await shot("3-accessibility-on", .accessibility)
+        try await shot("4-voice", .voice)
+        try await shot("4-voice-downloading", .voice, Access(accessibility: true, microphone: .allowed, speech: .downloading(0.4)))
+        try await shot("4-voice-denied", .voice, Access(accessibility: true, microphone: .denied, speech: .failed("The network connection was lost.")))
+        try await shot("4-voice-ready", .voice, Access(accessibility: true, microphone: .allowed, speech: .ready))
+        try await shot("5-shortcuts", .shortcuts)
+        try await shot("6-practice", .practice)
+        try await shot("6-practice-not-ready", .practice) { $0.state = .notInstalled }
+
+        let core = FakeCore()
+        core.answer = Answer(text: "In a real run I would have typed “hello” in TextEdit.", isError: false, model: "claude-sonnet-5-5")
+        let model = Model(core: core)
+        await model.checkEngine()
+        model.practise()
+        for line in ["Reading TextEdit", "Would type in First Text View"] { model.progress(line) }
+        try await wait("the answer") { !model.working }
+        try await shoot("setup-6-practice-done", SetupView(model: model, step: .practice))
+    }
+
     /// The consent, bring-forward and confirmation panels, settled.
     @Test func trusted() async throws {
         func shot(_ name: String, _ what: Asking.What, ignored: Bool = false) async throws {

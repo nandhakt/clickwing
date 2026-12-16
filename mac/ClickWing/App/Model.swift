@@ -15,6 +15,7 @@ final class Model {
 
     @ObservationIgnored let core: any CoreProtocol
     let overlay: Overlay
+    let access: Access
     private(set) var settings: AppSettings
     private(set) var settingsRefused: Bool
     /// Why the last change was not saved.
@@ -41,6 +42,7 @@ final class Model {
 
     @ObservationIgnored private var held: Reply<Bool>?
 
+    @ObservationIgnored var openPractice: () -> Void = {}
     @ObservationIgnored var needsPerson: () -> Void = {}
     /// A turn begins, before its first step, or has ended.
     @ObservationIgnored var turnChanged: () -> Void = {}
@@ -49,8 +51,9 @@ final class Model {
     @ObservationIgnored var askingChanged: () -> Void = {}
     @ObservationIgnored var shortcutChanged: () -> Void = {}
 
-    init(core: any CoreProtocol, overlay: Overlay = Overlay()) {
-        (self.core, self.overlay) = (core, overlay)
+    /// The app passes the real `Access`. A test has the permission unless it says otherwise.
+    init(core: any CoreProtocol, overlay: Overlay = Overlay(), access: Access = Access(accessibility: true)) {
+        (self.core, self.overlay, self.access) = (core, overlay, access)
         settings = core.settings()
         settingsRefused = core.settingsRefused()
     }
@@ -74,13 +77,16 @@ final class Model {
         }
     }
 
-    /// Asks the engine in use whether it can run. Slow, so away from the main thread.
+    /// Asks the engine in use whether it can run. Slow, so away from the main thread. What was
+    /// known stands until the answer comes.
     func checkEngine() async {
         let (engine, core) = (settings.engine, core)
-        engineStates[engine] = nil
         let state = await Task.detached { core.engineState(engine: engine) }.value
         engineStates[engine] = state
     }
+
+    /// Shows "Checking" until the next answer.
+    func forgetEngine() { engineStates[settings.engine] = nil }
 
     func saveKey(_ key: String, for engine: EngineId) -> String? {
         do {
@@ -96,7 +102,13 @@ final class Model {
     func send(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !working else { return }
-        (request, lines, answer, problem) = (text, [], nil, nil)
+        (request, lines, answer, problem, practised) = (text, [], nil, nil, false)
+        access.refresh()
+        guard access.accessibility else {
+            problem = "ClickWing may not use other apps yet. Turn it on in System Settings, under Privacy & Security, "
+                + "\(Access.pane)."
+            return
+        }
         working = true
         overlay.begin()
         turnChanged()
@@ -116,7 +128,36 @@ final class Model {
             case .success(let end): answer = end
             case .failure(let error): problem = error.reason
             }
+            if let usual = modeAfterPractice { change { $0.mode = usual } }
+            modeAfterPractice = nil
         }
+    }
+
+    // MARK: Setup's practice run
+
+    static let practiceRequest = "Type hello in TextEdit"
+    /// The turn shown is the practice run.
+    private(set) var practised = false
+    @ObservationIgnored private var modeAfterPractice: Mode?
+
+    /// Why the practice run cannot start.
+    var cannotPractise: String? {
+        if !access.accessibility { return "Turn on \(Access.pane) first: go back to \(SetupStep.accessibility.title)." }
+        return switch engineStates[settings.engine] {
+        case .ready: nil
+        case nil: "Checking \(settings.engine.label)."
+        default: "\(settings.engine.label) cannot answer yet. Go back to \(SetupStep.engine.title) to see what it needs."
+        }
+    }
+
+    /// Setup's last step: one request in Dry-run, whatever the mode is, on an empty page in TextEdit.
+    func practise() {
+        guard !working, cannotPractise == nil else { return }
+        openPractice()
+        modeAfterPractice = settings.mode
+        change { $0.mode = .dryRun }
+        send(Self.practiceRequest)
+        practised = true
     }
 
     func stop(_ route: StopRoute) {

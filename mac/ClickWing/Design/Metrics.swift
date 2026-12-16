@@ -23,4 +23,6 @@ enum Metrics {
     static let trustedIcon: CGFloat = 40
     static let settingsWidth: CGFloat = 780
     static let settingsHeight: CGFloat = 600
+    static let setupWidth: CGFloat = 640
+    static let setupHeight: CGFloat = 640
 }

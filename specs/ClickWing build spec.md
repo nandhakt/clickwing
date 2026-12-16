@@ -642,7 +642,7 @@ Every ClickWing screen uses the ReplaceKit App Design System. ClickWing's part o
 ### Menu bar and request panel
 
 - The menu bar icon has five states: idle, listening, working, waiting for you, paused.
-- The menu holds the mode switch (Dry-run or Background), engine and model, Stop, Allowed apps, Settings and Quit.
+- The menu holds the mode switch (Dry-run or Background), engine and model, Stop, Allowed apps, Settings, Set up ClickWing and Quit.
 - The request panel opens on a configurable shortcut (placeholder: Control + Option + Space). It is a non-activating panel, so the target app keeps focus.
 - The panel shows the text field, the live transcript, the engine in use, one line per action ("Reading Mail", "Clicked Reply") and the final answer. Beside the answer it always names the model that actually answered, as the reply gives it, not the model asked for.
 
@@ -675,7 +675,9 @@ While a turn is active a pill reads "ClickWing is working in Mail. Press Escape 
 3. Grant Accessibility, with a live check that turns green.
 4. Grant Microphone and fetch the speech model. Skippable for typed-only use.
 5. Set the two shortcuts.
-6. A practice run in Dry-run against TextEdit.
+6. A practice run in Dry-run against TextEdit, on an empty page that ClickWing opens behind the window.
+
+Setup opens at every launch until it has been finished once, and from the menu at any time. Step 3 cannot be passed without the permission. The permissions are also shown, live, in Settings under Privacy, and a request made without Accessibility says what is missing and starts nothing.
 
 | Permission | Needed for | Asked |
 | --- | --- | --- |

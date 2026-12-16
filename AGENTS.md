@@ -68,7 +68,7 @@ core/                   Rust crate clickwing-core: src/app.rs is what the Mac ap
                         src/tools.rs validates each tool call and hands it to the session (M9)
 bridge/                 Rust binary clickwing-mcp: relays Claude Code's MCP messages to the socket, no logic (M7)
 ffi/                    Rust crate clickwing-ffi: the UniFFI layer between core/ and mac/, no logic (M12)
-mac/                    the Xcode project, ClickWing.app (M12): App/ (menu bar, the shell the core calls, KillSwitch.swift: Escape twice and the watchdog, M15), Panels/ (TrustedPanel.swift asks for consent and confirmation, M14), Overlay/ (M13), Design/
+mac/                    the Xcode project, ClickWing.app (M12): App/ (menu bar, the shell the core calls, KillSwitch.swift: Escape twice and the watchdog, M15; Access.swift: the two permissions and the speech model, M16), Panels/ (TrustedPanel.swift asks for consent and confirmation, M14; SetupWindow.swift is onboarding, M16), Overlay/ (M13), Design/
                         (Tokens.swift is generated; Metrics.swift holds ClickWing's own layout), ClickWingTests/
 cli/                    test only: clickwing-cli, the scripted shell that runs fixture/scenarios/ (M6) and fixture/tasks/ (M9)
 scripts/                check-driver-door.sh: rule 1; check-design.sh: rule 6, with check-contrast; gen-tokens writes Tokens.swift and the colours
@@ -125,7 +125,8 @@ read -rs KEY && printf %s "$KEY" | cargo run -q -p clickwing-cli -- --store-key 
 | M13 Overlay, working indicator, `annotate`, Dry-run drawing | Done. AT-02 passes on the build Mac, with a stand-in model (`DECISIONS.md`, D24). The pill's words are the spec's since M15 |
 | M14 Consent, confirmation and bring-forward panels, hardware-only input, `TargetProbe` | Done. AT-07, AT-08, AT-19, AT-29 and Safari pass in the app with `make panel-check` on the build Mac (`DECISIONS.md`, D25) |
 | M15 Kill switch: Escape twice, watchdog, stop shortcut, pausing | Done. AT-15 and the stop on input (AT-29) pass on the build Mac with the maintainer's own keys and mouse; the tap going down is a unit test (`DECISIONS.md`, D26). The spoken "stop" comes with speech |
-| M16 to M23 | Not started. M8 was removed with Codex |
+| M16 Onboarding and permission checks | Built; unit tests pass, and the six steps were walked in the app (`DECISIONS.md`, D27). AT-28 needs a new person and a release build, so it waits for M22 |
+| M17 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 

@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// A paragraph that explains a section.
-private struct Note: View {
+struct Note: View {
     let text: String
     init(_ text: String) { self.text = text }
 
@@ -166,7 +166,10 @@ struct EngineDetails: View {
         }
     }
 
-    private func check() { Task { await model.checkEngine() } }
+    private func check() {
+        model.forgetEngine()
+        Task { await model.checkEngine() }
+    }
 
     @ViewBuilder private func keyField(_ engine: EngineId) -> some View {
         if hasKey {
@@ -186,7 +189,7 @@ struct EngineDetails: View {
                     label: "API key", text: $key, placeholder: "Paste it here", error: keyProblem, code: true,
                     masked: true
                 ) { save(key, for: engine) }
-                Button("Save key") { save(key, for: engine) }.buttonStyle(.rkPrimary).disabled(key.isEmpty)
+                Button("Save key") { save(key, for: engine) }.buttonStyle(.rkSecondary).disabled(key.isEmpty)
                     .padding(.bottom, keyProblem == nil ? RK.space.s4 : RK.space.s24)
             }
             Note("Kept in your Keychain and sent only to its own provider.")
@@ -406,6 +409,9 @@ struct PrivacySection: View {
                     + (model.settings.engine == .claudeCode
                         ? " Claude Code follows its own settings for anything else it sends." : ""))
         }
+        AccessibilityCard(access: model.access)
+        VoiceCard(access: model.access)
+            .task { await model.access.watch() }
         Card {
             row("Screen content", "Kept in a private folder only while a request runs, then deleted.")
             row("API keys", "In your Keychain only.")

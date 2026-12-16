@@ -227,7 +227,10 @@ impl Driver {
         }
         let status = d.run(&["status"], None)?;
         if status["permissions"]["accessibility"]["state"] != "granted" {
-            return Err(failed("PERM_DENIED", "Accessibility is not granted"));
+            return Err(failed(
+                "PERM_DENIED",
+                "macOS does not let ClickWing use other apps yet",
+            ));
         }
         Ok(d)
     }
