@@ -69,7 +69,7 @@ core/                   Rust crate clickwing-core: src/app.rs is what the Mac ap
                         src/tools.rs validates each tool call and hands it to the session (M9)
 bridge/                 Rust binary clickwing-mcp: relays Claude Code's MCP messages to the socket, no logic (M7)
 ffi/                    Rust crate clickwing-ffi: the UniFFI layer between core/ and mac/, no logic (M12)
-mac/                    the Xcode project, ClickWing.app (M12): App/ (menu bar, the shell the core calls, KillSwitch.swift: Escape twice and the watchdog, M15; Access.swift: the two permissions and the speech model, M16; PushToTalk.swift and Dictation.swift: speaking a request, M17; HeldKey.swift: right Option held alone; SystemShortcuts.swift: clashes with macOS's shortcuts), Panels/ (TrustedPanel.swift asks for consent and confirmation, M14; SetupWindow.swift is onboarding, M16), Overlay/ (M13), Design/
+mac/                    the Xcode project, ClickWing.app (M12): App/ (menu bar, the shell the core calls, KillSwitch.swift: Escape twice and the watchdog, M15; Access.swift: the two permissions and the speech model, M16; PushToTalk.swift and Dictation.swift: speaking a request, M17; HeldKey.swift: right Option held alone; SystemShortcuts.swift: clashes with macOS's shortcuts), Panels/ (TrustedPanel.swift asks for consent and confirmation, M14; SetupWindow.swift is onboarding, M16), Overlay/ (M13; FloatingLogo.swift is all that shows while it listens or works, D32), Design/
                         (Tokens.swift is generated; Metrics.swift holds ClickWing's own layout), ClickWingTests/
 cli/                    test only: clickwing-cli, the scripted shell that runs fixture/scenarios/ (M6) and fixture/tasks/ (M9); src/bench.rs is make bench (M18)
 scripts/                check-driver-door.sh: rule 1; check-design.sh: rule 6, with check-contrast; gen-tokens writes Tokens.swift and the colours
@@ -124,12 +124,13 @@ A test that needs Accessibility is marked `#[ignore]` with its reason, so `make 
 | M10 API-key and Ollama engines, keys in Keychain | Done. AT-24 passes on the build Mac. AT-03 on Anthropic: 10 of 10 with `claude-sonnet-5-5`. Local models are Experimental and off by default: AT-03 on Ollama was run and reported, not passed (`DECISIONS.md`, D21) |
 | M11 Conformance check and per-turn limits | Done. AT-16 and AT-20 pass (`DECISIONS.md`, D22) |
 | M12 Menu bar, request panel, settings | Done. AT-01 (through the panel, with a stand-in model) and AT-18 pass on the build Mac (`DECISIONS.md`, D23). |
-| M13 Overlay, working indicator, `annotate`, Dry-run drawing | Done. AT-02 passes on the build Mac, with a stand-in model (`DECISIONS.md`, D24). The pill's words are the spec's since M15 |
+| M13 Overlay, working indicator, `annotate`, Dry-run drawing | Done. AT-02 passes on the build Mac, with a stand-in model (`DECISIONS.md`, D24). The floating logo replaced its pill (D32) |
 | M14 Consent, confirmation and bring-forward panels, hardware-only input, `TargetProbe` | Done. AT-07, AT-08, AT-19, AT-29 and Safari pass in the app with `make panel-check` on the build Mac (`DECISIONS.md`, D25) |
 | M15 Kill switch: Escape twice, watchdog, stop shortcut, pausing | Done. AT-15 and the stop on input (AT-29) pass on the build Mac with the maintainer's own keys and mouse; the tap going down is a unit test (`DECISIONS.md`, D26). The spoken "stop" is M17 |
-| M16 Onboarding and permission checks | Done. The six steps, the microphone prompt and the practice run were checked by the maintainer in the app (`DECISIONS.md`, D27). AT-28 needs a new person and a release build, so it waits for M22 |
+| M16 Onboarding and permission checks | Done. Three steps since D32, not yet walked by a person. The first six steps, the microphone prompt and the practice run were checked by the maintainer in the app (`DECISIONS.md`, D27). AT-28 needs a new person and a release build, so it waits for M22 |
 | M17 Push-to-talk and on-device transcription | Done. AT-05 and the spoken stop pass on the build Mac with the maintainer's own voice and keys, through a Bluetooth microphone (`DECISIONS.md`, D28). To be run again with the new push-to-talk key, right Option (D29), and once with a microphone that is not Bluetooth |
 | M18 Router, fast path, reading ahead, profiler | Built (`DECISIONS.md`, D30). AT-04 (`fixture/scenarios/at04-fast-path.toml`) and AT-25 (`make bench`) still to be run on the build Mac |
+| After M18 | The floating logo, a plain box and a shorter setup (`DECISIONS.md`, D32), still to be tried by the maintainer |
 | M19 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer

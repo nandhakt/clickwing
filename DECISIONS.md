@@ -424,3 +424,18 @@ After the maintainer's retest of D29, which was too hard to follow. The panel's 
 - **Shortcuts are written in words,** "Option + Shift + Space", not with signs.
 - **An empty request panel says how to speak,** and gives three examples, two of which need no model.
 - **A test that failed once in many runs** (AT-16's, with the stand-in for Claude Code) was the stand-in's fault: a shell forgets an interrupt that arrives while it runs another program. It now has a trap for it.
+
+## D32. One floating logo, a plain box and a shorter setup (2026-12-16)
+
+`mac/ClickWing/Overlay/FloatingLogo.swift`, `RequestPanel.swift` and `SetupWindow.swift`. Asked for by the maintainer, who found the app too complicated to test and so too complicated to use. The spec's Shell and Speech sections were changed first.
+
+- **Speaking opens no panel.** The logo with one word below it replaces the working pill and the panel's listening view. The words are no longer shown while they are spoken, only once they are sent.
+- **Escape twice is no longer written on screen during a turn.** The stop button is there in its place. Setup, Settings and the button's tooltip name Escape.
+- **The model's answer always gets a card,** even after a request that went well. ClickWing cannot tell "Done" from "I could not find it", and the second must be seen. A fast command has no model, so "Done" is true there.
+- **A turn the person stopped leaves no card.** They know.
+- **A closed card is gone.** The box opens empty each time.
+- **The "Instant" mark of D30 and the examples in the empty panel of D31 are gone.** "Done" with what was done says enough.
+- **Setup has three steps, not six.** The speech model is fetched as soon as the microphone is allowed, and the card says so before. The panel's shortcut is only in Settings.
+- **The mark stands alone at 48 pt.** DESIGN.md section 7 keeps the mark alone for sizes under 24 px and uses a lockup above that. A lockup would be a sign and not a button, and the maintainer asked for the logo. `design/replacekit/` was not edited; the rule there is the maintainer's to change.
+- **The consent and confirmation panels are as they were.**
+- **Checks:** unit tests cover the words for each state, which ends open a card, that the box goes when a request is sent, and that the logo's window comes and goes without taking the keyboard. Pictures of every state, light and dark. The logo over a real screen, its stop button and clicks beside it are still to be tried by a person.

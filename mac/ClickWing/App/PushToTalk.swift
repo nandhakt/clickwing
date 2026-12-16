@@ -36,12 +36,12 @@ final class PushToTalk {
         if let why = model.access.cannotListen { return model.didNotHear(why) }
         let (ends, end) = AsyncStream<End>.makeStream()
         (self.end, discarded, early) = (end, false, false)
-        model.hears("")
+        model.listen(true)
         changed(true)
         Task {
             await listen(until: ends)
             self.end = nil
-            model.hears(nil)
+            model.listen(false)
             changed(false)
         }
     }
@@ -49,6 +49,7 @@ final class PushToTalk {
     func release() {
         guard let end else { return }
         early = !model.microphoneOpen
+        model.microphoneOpen = false
         // While the last words are being recognised.
         model.readAhead()
         end.yield(.released)
@@ -58,14 +59,14 @@ final class PushToTalk {
     func discard() {
         guard let end else { return }
         discarded = true
-        model.hears(nil)
+        model.listen(false)
         end.yield(.discarded)
     }
 
     private func listen(until ends: AsyncStream<End>) async {
         do {
             let ear = try await open { [weak self] text in Task { @MainActor in self?.heard(text) } }
-            model.microphoneOpen = !discarded
+            model.microphoneOpen = !discarded && !early
             let timer = Task { [end, limit] in
                 try await Task.sleep(for: limit)
                 end?.yield(.tooLong)
@@ -90,7 +91,6 @@ final class PushToTalk {
 
     private func heard(_ text: String) {
         guard end != nil, !discarded else { return }
-        model.hears(text)
         // A stop does not wait for the release.
         if model.working, Self.isStop(text) {
             model.stop(.voice)
@@ -105,7 +105,7 @@ final class PushToTalk {
         } else if text.isEmpty {
             model.didNotHear(
                 early
-                    ? "The microphone was not open yet. Hold \(model.settings.talk.label), wait for “Speak now”, and then speak."
+                    ? "The microphone was not open yet. Hold \(model.settings.talk.label), wait for “Listening”, and then speak."
                     : "ClickWing heard no words. Hold \(model.settings.talk.label) while you speak.")
         } else if model.working {
             model.didNotHear("That was not sent, because a request is still running. Say “stop” to end it.")

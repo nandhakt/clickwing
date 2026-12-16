@@ -31,7 +31,7 @@ struct PushToTalkTests {
     private let ready = Access(accessibility: true, microphone: .allowed, speech: .ready)
 
     private func read(_ model: Model) -> String {
-        spoken(RequestView(model: model)).map(\.text).joined(separator: "\n")
+        (spoken(LogoView(model: model)) + spoken(RequestView(model: model))).map(\.text).joined(separator: "\n")
     }
 
     @Test func at05WhatWasSaidIsSentAndEscapeSendsNothing() async throws {
@@ -47,23 +47,21 @@ struct PushToTalkTests {
         talk.press()
         #expect(model.state == .listening && read(model).contains("One moment"))
         try await wait("the microphone") { model.microphoneOpen }
-        #expect(mouth.opened == 1 && read(model).contains("Speak now"))
-        mouth.heard("Open Text")
-        try await wait("the words") { model.hearing == "Open Text" }
-        #expect(read(model).contains("Open Text") && read(model).contains("Listening"))
+        #expect(mouth.opened == 1 && read(model).contains("Listening"))
         mouth.said = " Open TextEdit. "
         talk.release()
-        try await wait("the turn") { turns == 1 && !model.working && model.hearing == nil }
+        try await wait("the turn") { turns == 1 && !model.working && !model.listening }
         #expect(model.request == "Open TextEdit." && mouth.finished == 1 && mouth.cancelled == 0)
+        #expect(!model.hasCard && model.sign == .init(word: "Done"))
 
         mouth.said = "Delete everything"
         talk.press()
         try await wait("the microphone") { mouth.opened == 2 }
         talk.discard()
-        #expect(model.hearing == nil, "it goes at once")
+        #expect(model.sign == nil, "it goes at once")
         talk.release()
         try await wait("the end") { escape.count == 4 }
-        #expect(turns == 1 && model.request == "Open TextEdit." && mouth.finished == 1 && mouth.cancelled == 1)
+        #expect(turns == 1 && model.request.isEmpty && mouth.finished == 1 && mouth.cancelled == 1)
         #expect(escape == [true, false, true, false])
     }
 
@@ -116,7 +114,7 @@ struct PushToTalkTests {
         talk.press()
         talk.release()
         try await wait("the end") { over == 3 }
-        #expect(turns == 1 && core.stops == ["voice"] && model.request == "go")
+        #expect(turns == 1 && core.stops == ["voice"] && !model.working)
         #expect(PushToTalk.isStop(" stop! ") && !PushToTalk.isStop("Stop the music") && !PushToTalk.isStop(""))
     }
 
@@ -126,8 +124,8 @@ struct PushToTalkTests {
             let talk = PushToTalk(model: model, limit: limit, open: mouth.open)
             talk.press()
             if release { talk.release() }
-            try await wait("the note") { model.notHeard != nil && model.hearing == nil }
-            #expect(read(model).contains("Nothing was sent") && model.request.isEmpty)
+            try await wait("the note") { model.notHeard != nil && !model.listening }
+            #expect(read(model).contains(model.hasCard ? "Nothing was sent" : "Nothing sent") && model.request.isEmpty)
             return (model.notHeard ?? "", mouth)
         }
         for access in [
@@ -151,7 +149,7 @@ struct PushToTalkTests {
     }
 
     /// A microphone that is slow to open, as Bluetooth ones are: nothing was heard of what was said before.
-    @Test func lettingGoBeforeSpeakNowSaysSo() async throws {
+    @Test func lettingGoBeforeItListensSaysSo() async throws {
         let model = Model(core: FakeCore(), access: ready)
         let talk = PushToTalk(model: model) { _ in
             try await Task.sleep(for: .milliseconds(100))
@@ -159,8 +157,8 @@ struct PushToTalkTests {
         }
         talk.press()
         talk.release()
-        try await wait("the note") { model.notHeard != nil && model.hearing == nil }
-        #expect(model.notHeard?.contains("Speak now") == true)
+        try await wait("the note") { model.notHeard != nil && !model.listening }
+        #expect(model.notHeard?.contains("Listening") == true)
     }
 
     /// What a microphone gives, in its own format, arrives in the speech model's.

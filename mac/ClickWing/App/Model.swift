@@ -43,12 +43,18 @@ final class Model {
     /// Set while a turn runs, if no other app has the stop shortcut.
     var stopShortcutWorks = false
 
-    /// What push-to-talk has heard so far; nil when it is not listening.
-    private(set) var hearing: String?
+    /// Push-to-talk is on, from the press until the request is sent.
+    private(set) var listening = false
     /// The microphone is open. It takes a moment after the keys go down.
     var microphoneOpen = false
     /// Why nothing that was said was sent, in ClickWing's words.
     private(set) var notHeard: String?
+
+    /// The person opened the box to type in.
+    var typing = false
+    /// How the last turn ended. There for a moment.
+    private var ended: Sign?
+    @ObservationIgnored private var fading: Task<Void, Never>?
 
     @ObservationIgnored private var held: Reply<Bool>?
 
@@ -69,7 +75,62 @@ final class Model {
         settingsRefused = core.settingsRefused()
     }
 
-    var state: State { hearing != nil ? .listening : question != nil || asking != nil ? .waiting : paused != nil ? .paused : working ? .working : .idle }
+    var state: State { listening ? .listening : question != nil || asking != nil ? .waiting : paused != nil ? .paused : working ? .working : .idle }
+
+    // MARK: What is on screen
+
+    /// What the floating logo says.
+    struct Sign: Equatable {
+        let word: String
+        var line: String?
+    }
+
+    /// Nil when the logo is not there.
+    var sign: Sign? {
+        if listening {
+            return microphoneOpen ? Sign(word: "Listening", line: working ? "Say “stop” to end the request." : nil) : Sign(word: "One moment")
+        }
+        if let notHeard, access.cannotListen == nil { return Sign(word: "Nothing sent", line: notHeard) }
+        guard working else { return ended }
+        let word = switch state {
+        case _ where stopping: "Stopping"
+        case .waiting: "Waiting for you"
+        case .paused: "Paused"
+        default: ["Working", overlay.app].compactMap(\.self).joined(separator: " in ")
+        }
+        return Sign(word: word, line: "“\(request)”")
+    }
+
+    /// There is something to read or to decide, so the panel is there too.
+    var hasCard: Bool {
+        question != nil || paused != nil || problem != nil || notHeard != nil && access.cannotListen != nil
+            || answer.map { !$0.fast && !$0.text.isEmpty } ?? false
+    }
+
+    /// The logo goes after a moment.
+    private func fade(after time: Duration = Metrics.signTime) {
+        fading?.cancel()
+        fading = Task {
+            try? await Task.sleep(for: time)
+            if !Task.isCancelled { tidy() }
+        }
+    }
+
+    /// Puts away a turn that is over, unless its card is still there to be read.
+    private func tidy() {
+        fading?.cancel()
+        ended = nil
+        if access.cannotListen == nil { notHeard = nil }
+        if !hasCard { clear() }
+    }
+
+    /// The card was closed.
+    func clear() {
+        notHeard = nil
+        guard !working else { return }
+        (request, lines, answer, problem) = ("", [], nil, nil)
+        overlay.clearTargets()
+    }
 
     // MARK: Settings
 
@@ -120,11 +181,14 @@ final class Model {
     func send(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !working else { return }
+        fading?.cancel()
         (request, lines, answer, problem, practised, notHeard) = (text, [], nil, nil, false, nil)
+        (typing, ended) = (false, nil)
         access.refresh()
         guard access.accessibility else {
             problem = "ClickWing may not use other apps yet. Turn it on in System Settings, under Privacy & Security, "
                 + "\(Access.pane)."
+            needsPerson(false)
             return
         }
         working = true
@@ -137,15 +201,21 @@ final class Model {
             }.value
             reply(nil)
             decide(.no)
+            switch result {
+            case _ where stopping: ended = Sign(word: "Stopped")
+            case .success(let end) where end.isError: problem = end.text
+            case .success(let end):
+                answer = end
+                ended = Sign(word: "Done", line: end.fast ? lines.last ?? end.text : nil)
+            case .failure(let error): problem = error.reason
+            }
             (working, stopping, pausedBecause, noEscape) = (false, false, nil, nil)
             release()
             overlay.end()
             turnChanged()
-            switch result {
-            case .success(let end) where end.isError: problem = end.text
-            case .success(let end): answer = end
-            case .failure(let error): problem = error.reason
-            }
+            // Setup shows its practice run itself.
+            if hasCard, modeAfterPractice == nil { needsPerson(false) }
+            fade()
             if let usual = modeAfterPractice { change { $0.mode = usual } }
             modeAfterPractice = nil
         }
@@ -153,14 +223,17 @@ final class Model {
 
     // MARK: Push-to-talk
 
-    func hears(_ text: String?) {
-        if text != nil { notHeard = nil } else { microphoneOpen = false }
-        hearing = text
+    func listen(_ on: Bool) {
+        if on {
+            notHeard = nil
+            tidy()
+        }
+        (listening, microphoneOpen) = (on, false)
     }
 
     func didNotHear(_ why: String) {
         notHeard = why
-        needsPerson(false)
+        if access.cannotListen == nil { fade(after: Metrics.signTimeToRead) } else { needsPerson(false) }
     }
 
     // MARK: Setup's practice run
@@ -172,7 +245,7 @@ final class Model {
 
     /// Why the practice run cannot start.
     var cannotPractise: String? {
-        if !access.accessibility { return "Turn on \(Access.pane) first: go back to \(SetupStep.accessibility.title)." }
+        if !access.accessibility { return "Turn on \(Access.pane) first: go back to \(SetupStep.allow.title)." }
         return switch engineStates[settings.engine] {
         case .ready: nil
         case nil: "Checking \(settings.engine.label)."
@@ -237,7 +310,6 @@ final class Model {
     }
 
     private func pauseChanged() {
-        overlay.pill = noEscape != nil ? .noEscape : paused != nil ? .paused : .working
         if paused == nil { release() }
     }
 

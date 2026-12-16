@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBar?
     private var panel: RequestPanel?
     private var overlay: OverlayWindows?
+    private var logo: FloatingLogo?
     private var trusted: TrustedPanel?
     private var settings: SettingsWindow?
     private var setup: SetupWindow?
@@ -29,7 +30,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var talk: PushToTalk?
     private var killSwitch: KillSwitch?
     private var resting: Timer?
-    private var openedToListen = false
 
     func applicationDidFinishLaunching(_: Notification) {
         // The unit tests load the app and make their own parts.
@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shell.model = model
         let settings = SettingsWindow(model: model)
         let panel = RequestPanel(model: model) { settings.show() }
-        menuBar = MenuBar(model: model, openPanel: { panel.show() }) { settings.show($0) } openSetup: { [weak self] in self?.setup?.show() }
+        menuBar = MenuBar(model: model, openPanel: { panel.open() }) { settings.show($0) } openSetup: { [weak self] in self?.setup?.show() }
         hotKey = HotKey(1) { panel.toggle() }
         let talk = PushToTalk(model: model)
         stopKey = HotKey(2) { [weak model] in
@@ -72,6 +72,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 userInfo: [.announcement: "ClickWing is paused. \(why)", .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
         overlay = OverlayWindows(model.overlay)
+        logo = FloatingLogo(model: model, open: { panel.open() }) { [weak model] in
+            model?.stop(.panel)
+            talk.discard()
+        }
         trusted = TrustedPanel(model: model)
         (self.model, self.panel, self.settings) = (model, panel, settings)
         model.needsPerson = { panel.show(takingKeys: $0) }
@@ -80,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Claude Code is shut down after 10 minutes without a turn.
         resting = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [core = model.core] _ in core.rest() }
         model.openPractice = Self.openPractice
-        setup = SetupWindow(model: model) { panel.show() }
+        setup = SetupWindow(model: model)
         if model.settingsRefused { settings.show() } else if SetupWindow.isDue { setup?.show() }
         NSApp.mainMenu = editMenu()
     }
@@ -98,19 +102,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The panel shows what is heard, and goes again if it was opened for that and nothing came of it.
     private func listening(_ on: Bool) {
-        guard let model, let panel else { return }
+        guard let model else { return }
         if on {
-            openedToListen = !panel.isVisible
-            panel.show(takingKeys: false)
             let held = model.settings.talk.held
             for (key, modifiers) in zip(discardKeys, [0, held]) {
                 _ = key.register(Shortcut(key: Shortcut.stop.key, modifiers: modifiers))
             }
         } else {
             for key in discardKeys { key.unregister() }
-            if openedToListen, !model.working, model.notHeard == nil { panel.close() }
         }
     }
 

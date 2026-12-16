@@ -1,14 +1,12 @@
 import SwiftUI
 
 /// The overlay on one display (DESIGN.md, section 5). Two layers that never look alike: the
-/// model's shapes below, in purple with an AgentTag; ClickWing's own outlines and the working
-/// pill above, in its colours.
+/// model's shapes below, in purple with an AgentTag; ClickWing's own outlines above, in its
+/// colours.
 struct OverlayView: View {
     let overlay: Overlay
-    /// This display, and the part of it without the menu bar and the Dock.
+    /// This display.
     let screen: CGRect
-    let visible: CGRect
-    let isMain: Bool
 
     var body: some View {
         ZStack {
@@ -33,12 +31,6 @@ struct OverlayView: View {
                 Outline(rect: here(frame), radius: RK.radius.card).stroke(RK.color.link, width: line)
                     .mask(Around(holes: inFront(of: window)))
             }
-            if overlay.working, showsPill {
-                Color.clear.overlay(alignment: .top) {
-                    WorkingPill(app: overlay.app, pill: overlay.pill).padding(.top, visible.minY - screen.minY + RK.space.s12)
-                }
-                .mask(Around(holes: overlay.ours.map(here)))
-            }
         }
         .frame(width: screen.width, height: screen.height)
         .clipped()
@@ -48,45 +40,9 @@ struct OverlayView: View {
 
     private var workingIn: CGRect? { overlay.working ? overlay.window.flatMap { overlay.frames[$0] } : nil }
 
-    /// On the display the window is on, or on the main one.
-    private var showsPill: Bool {
-        guard let frame = workingIn else { return isMain }
-        return screen.contains(CGPoint(x: frame.midX, y: frame.midY)) || isMain && !onAnyDisplay(frame)
-    }
-
-    private func onAnyDisplay(_ frame: CGRect) -> Bool {
-        NSScreen.screens.contains { OverlayWindows.fromTop($0.frame).contains(CGPoint(x: frame.midX, y: frame.midY)) }
-    }
-
     private func inFront(of window: UInt32) -> [CGRect] { (overlay.inFront[window] ?? []).map(here) }
 
     private func here(_ rect: CGRect) -> CGRect { rect.offsetBy(dx: -screen.minX, dy: -screen.minY) }
-}
-
-/// Says that a turn is running, and in which app. It cannot be turned off.
-struct WorkingPill: View {
-    let app: String?
-    let pill: Overlay.Pill
-
-    private var words: String {
-        let place = app.map { " in \($0)" } ?? ""
-        return switch pill {
-        case .working: "ClickWing is working\(place). Press Escape twice to stop"
-        case .paused: "ClickWing is paused\(place). Press Escape twice to stop"
-        case .noEscape: "ClickWing is paused\(place). Stop it from the menu bar"
-        }
-    }
-
-    var body: some View {
-        Text(verbatim: words)
-            .type(RK.type.ui, weight: .semibold)
-            .foregroundStyle(RK.color.onPrimary)
-            .lineLimit(1)
-            .padding(.vertical, RK.space.s6)
-            .padding(.horizontal, RK.space.s16)
-            .background(RK.color.primary, in: Capsule())
-            .fixedSize()
-    }
 }
 
 /// One shape from the model. Always purple, always with an AgentTag that says "AI".

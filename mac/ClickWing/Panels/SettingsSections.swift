@@ -98,6 +98,8 @@ extension EngineId {
 
 struct EngineDetails: View {
     let model: Model
+    /// Only whether it is ready, and what to do if not.
+    var brief = false
     @State private var key = ""
     @State private var hasKey = false
     @State private var keyProblem: String?
@@ -116,6 +118,10 @@ struct EngineDetails: View {
         }
         .onAppear { hasKey = engine.usesKey && model.core.hasKey(engine: engine) }
         if let help { Note(help) }
+        if !brief { fields(settings, engine) }
+    }
+
+    @ViewBuilder private func fields(_ settings: AppSettings, _ engine: EngineId) -> some View {
         if engine == .compatible {
             SettingField(
                 label: "Server address", value: settings.compatibleUrl, placeholder: "https://example.com/v1",
@@ -215,10 +221,7 @@ struct ShortcutsSection: View {
             model: model, title: "Open the request panel", help: "Works in every app.", shortcut: model.settings.shortcut,
             usual: defaultSettings().shortcut, other: (model.settings.talk, "It already is your shortcut for speaking."), isTaken: model.shortcutTaken
         ) { new in model.change { $0.shortcut = new } }
-        ShortcutCard(
-            model: model, title: "Hold to speak", help: "Let go to send. Press Escape to discard.", shortcut: model.settings.talk,
-            usual: defaultSettings().talk, other: (model.settings.shortcut, "It already opens the request panel."), isTaken: model.talkTaken, canBeAlone: true
-        ) { new in model.change { $0.talk = new } }
+        TalkShortcutCard(model: model)
         Card {
             HStack(spacing: RK.space.s12) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -247,6 +250,18 @@ struct ShortcutsSection: View {
             loginProblem = error.localizedDescription
         }
         atLogin = SMAppService.mainApp.status == .enabled
+    }
+}
+
+/// In Settings and in setup.
+struct TalkShortcutCard: View {
+    let model: Model
+
+    var body: some View {
+        ShortcutCard(
+            model: model, title: "Hold to speak", help: "Let go to send. Press Escape to discard.", shortcut: model.settings.talk,
+            usual: defaultSettings().talk, other: (model.settings.shortcut, "It already opens the request panel."), isTaken: model.talkTaken, canBeAlone: true
+        ) { new in model.change { $0.talk = new } }
     }
 }
 

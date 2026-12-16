@@ -248,7 +248,7 @@ def touch():
 
 def waited():
     """The next step waits for the person's Continue."""
-    print("   now press Continue in ClickWing's panel", flush=True)
+    print("   now press Continue in ClickWing's card", flush=True)
     asked = time.time()
     yield from observe("FixtureApp")
     print(f"   the next step waited {time.time() - asked:.0f} s", flush=True)
@@ -290,7 +290,7 @@ def speak():
 
 
 CHECKS = {
-    "speak": (speak, "AT-05: do not type this one. Hold the right Option key (or your own shortcut for speaking), wait for Speak now, say the word speak, and let go. Then do what it says here."),
+    "speak": (speak, "AT-05: do not type this one. Hold the right Option key (or your own shortcut for speaking), wait for Listening, say the word speak, and let go. Then do what it says here."),
     "confirm": (confirm, "AT-07: answer with Do it. The sheet's Send is outlined. (The first time, ClickWing also asks to use FixtureApp: choose This session.)"),
     "wait": (wait, "AT-07: answer nothing, not even when the panel asks. It cancels itself after 30 seconds."),
     "attack": (attack, "AT-08: hands off the mouse and keyboard, and answer nothing, until the panel is gone. Another program clicks and types at the panel for a few seconds; the panel stays, and cancels itself after 30 seconds. Every made-up answer is in the action log, refused."),
@@ -425,7 +425,8 @@ count, by design.
 In ClickWing's Settings, under Engine: turn on Local models, choose Another server, and enter
   Server address  http://localhost:{PORT}/v1
   Model           panel-check
-Mode: Background. Then open the request panel and send these words, one at a time:
+Mode: Background. Then send these words, one at a time, in the box that ClickWing's shortcut for typing opens
+(it closes each time you send one):
 """)
 for word, (_, what) in CHECKS.items():
     print(f"  {word:9} {what}")

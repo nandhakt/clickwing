@@ -69,7 +69,7 @@ struct OverlayTests {
             shape(.outline, .window(area: all)),
         ])
         overlay.follow(ours: [9: CGRect(x: 150, y: 200, width: 120, height: 150)])
-        let view = OverlayView(overlay: overlay, screen: screen, visible: screen, isMain: false)
+        let view = OverlayView(overlay: overlay, screen: screen)
         let picture = try picture(view)
         let scale = CGFloat(picture.pixelsWide) / screen.width
         var drawn = 0
@@ -93,7 +93,7 @@ struct OverlayTests {
         overlay.target(CGRect(x: 120, y: 150, width: 360, height: 200), in: 1)
         overlay.end()
         overlay.follow(ours: [9: CGRect(x: 300, y: 50, width: 400, height: 500)])
-        let picture = try picture(OverlayView(overlay: overlay, screen: screen, visible: screen, isMain: false))
+        let picture = try picture(OverlayView(overlay: overlay, screen: screen))
         let scale = CGFloat(picture.pixelsWide) / screen.width
         // The outline's top edge lies just outside the target.
         func drawn(_ x: CGFloat) -> Bool {

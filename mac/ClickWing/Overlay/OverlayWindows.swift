@@ -54,10 +54,7 @@ final class OverlayWindows {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.sharingType = .none
         panel.title = "ClickWing overlay"
-        let view = OverlayView(
-            overlay: overlay, screen: Self.fromTop(screen.frame), visible: Self.fromTop(screen.visibleFrame),
-            isMain: screen == NSScreen.screens.first)
-        panel.contentView = NSHostingView(rootView: view)
+        panel.contentView = NSHostingView(rootView: OverlayView(overlay: overlay, screen: Self.fromTop(screen.frame)))
         panel.setFrame(screen.frame, display: true)
         panel.orderFrontRegardless()
         return panel

@@ -15,6 +15,14 @@ enum Metrics {
     static let arrowHead: CGFloat = 10
     static let overlayLabelWidth: CGFloat = 320
 
+    // The floating logo. Its window is always this large, and clear where nothing is drawn.
+    static let logo: CGFloat = 48
+    static let stopSquare: CGFloat = 11
+    static let logoAreaWidth: CGFloat = 420
+    static let logoAreaHeight: CGFloat = 190
+    static let signTime = Duration.seconds(3)
+    static let signTimeToRead = Duration.seconds(7)
+
     // Windows
     static let tabsWidth: CGFloat = 212
     static let panelWidth: CGFloat = 560

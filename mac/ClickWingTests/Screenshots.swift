@@ -24,7 +24,8 @@ struct Screenshots {
 
     @Test func panel() async throws {
         let empty = Model(core: FakeCore(), access: Access(accessibility: true, microphone: .allowed, speech: .ready))
-        try await shoot("panel-1-empty", RequestView(model: empty))
+        empty.typing = true
+        try await shoot("panel-1-box", RequestView(model: empty))
 
         let working = model { $0.during = { Thread.sleep(forTimeInterval: 3) } }
         working.send("Open TextEdit and type hello")
@@ -36,12 +37,6 @@ struct Screenshots {
         for line in ["Opened TextEdit", "Reading TextEdit", "Typed in First Text View"] { done.progress(line) }
         try await wait("the answer") { !done.working }
         try await shoot("panel-3-answer", RequestView(model: done))
-
-        let instant = model { $0.answer = Answer(text: "No model was used.", isError: false, fast: true, model: "") }
-        instant.send("Click Save")
-        for line in ["Reading TextEdit", "Clicked Save"] { instant.progress(line) }
-        try await wait("the end") { !instant.working }
-        try await shoot("panel-14-instant", RequestView(model: instant))
 
         let asking = model { $0.during = { Thread.sleep(forTimeInterval: 3) } }
         asking.send("Rename the report")
@@ -68,26 +63,40 @@ struct Screenshots {
         paused.escapeIsGone(because: "ClickWing cannot see you press Escape, because Accessibility is off for it. It goes on by itself once you turn it on.")
         try await shoot("panel-8-no-escape", RequestView(model: paused))
 
-        // Push-to-talk: the empty and the filled panel, during a turn, and when nothing was sent.
-        func hearing(_ name: String, _ text: String, _ model: Model) async throws {
-            model.hears(text)
-            model.microphoneOpen = true
-            try await shoot("panel-\(name)", RequestView(model: model))
-        }
-        try await hearing("9-listening", "", model())
-        try await hearing("10-transcript", "Open the calendar and show me what I have on Thursday afternoon", model())
-        let busy = model { $0.during = { Thread.sleep(forTimeInterval: 3) } }
-        busy.send("Fill in the form")
-        busy.progress("Reading Notes")
-        try await hearing("11-listening-during-a-turn", "", busy)
-        let silent = Model(core: FakeCore(), access: Access(accessibility: true, microphone: .allowed, speech: .ready))
-        silent.didNotHear("ClickWing heard no words. Hold \(silent.settings.talk.label) while you speak.")
-        try await shoot("panel-12-heard-nothing", RequestView(model: silent))
         let unasked = model()
         unasked.didNotHear(unasked.access.cannotListen ?? "")
-        try await shoot("panel-13-no-microphone", RequestView(model: unasked))
+        try await shoot("panel-9-no-microphone", RequestView(model: unasked))
 
-        try await shoot("panel-6-settings-reset", RequestView(model: model { $0.refused = true }))
+        let reset = model { $0.refused = true }
+        reset.typing = true
+        try await shoot("panel-6-settings-reset", RequestView(model: reset))
+    }
+
+    /// The floating logo, through a spoken request.
+    @Test func logo() async throws {
+        func shot(_ name: String, _ model: Model) async throws {
+            try await shoot("logo-\(name)", LogoView(model: model).background(RK.color.bgTrack))
+        }
+        let ready = Access(accessibility: true, microphone: .allowed, speech: .ready)
+        let core = FakeCore()
+        core.answer = Answer(text: "No model was used.", isError: false, fast: true, model: "")
+        core.during = { Thread.sleep(forTimeInterval: 4) }
+        let model = Model(core: core, access: ready)
+        model.listen(true)
+        try await shot("1-one-moment", model)
+        model.microphoneOpen = true
+        try await shot("2-listening", model)
+        model.listen(false)
+        model.send("Scroll down")
+        try await shot("3-working", model)
+        model.progress("Scrolled down in Safari")
+        model.pause("You switched to Mail.")
+        try await shot("4-paused", model)
+        model.resume()
+        for _ in 0..<500 where model.working { try await Task.sleep(for: .milliseconds(10)) }
+        try await shot("5-done", model)
+        model.didNotHear("ClickWing heard no words. Hold \(model.settings.talk.label) while you speak.")
+        try await shot("6-nothing-sent", model)
     }
 
     /// The overlay over a stand-in for an app's window. The real one never appears in a picture
@@ -106,7 +115,7 @@ struct Screenshots {
             try await shoot("overlay-\(name)", ZStack(alignment: .topLeading) {
                 RK.color.bgTrack
                 StandIn().frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
-                OverlayView(overlay: overlay, screen: screen, visible: screen.insetBy(dx: 0, dy: 24), isMain: true)
+                OverlayView(overlay: overlay, screen: screen)
             }.frame(width: screen.width, height: screen.height))
         }
         try await shot("1-working") { _ in }
@@ -115,8 +124,6 @@ struct Screenshots {
             $0.target(CGRect(x: frame.minX + 557, y: frame.minY + 344, width: 59, height: 32), in: 1)
             $0.end()
         }
-        try await shot("4-paused") { $0.pill = .paused }
-        try await shot("5-no-escape") { $0.pill = .noEscape }
         try await shot("3-model") {
             $0.add([
                 Shape(kind: .outline, window: 1, place: element(24, 68, 592, 40), text: "The title goes here", items: []),
@@ -136,17 +143,15 @@ struct Screenshots {
             await model.checkEngine()
             try await shoot("setup-\(name)", SetupView(model: model, step: step))
         }
-        try await shot("1-welcome", .welcome)
+        try await shot("1-allow-off", .allow, Access(accessibility: false))
+        try await shot("1-allow-downloading", .allow, Access(accessibility: true, microphone: .allowed, speech: .downloading(0.4)))
+        try await shot("1-allow-denied", .allow, Access(accessibility: true, microphone: .denied, speech: .missing))
+        try await shot("1-allow-on", .allow, Access(accessibility: true, microphone: .allowed, speech: .ready))
         try await shot("2-engine", .engine)
-        try await shot("3-accessibility-off", .accessibility, Access(accessibility: false))
-        try await shot("3-accessibility-on", .accessibility)
-        try await shot("4-voice", .voice)
-        try await shot("4-voice-downloading", .voice, Access(accessibility: true, microphone: .allowed, speech: .downloading(0.4)))
-        try await shot("4-voice-denied", .voice, Access(accessibility: true, microphone: .denied, speech: .failed("The network connection was lost.")))
-        try await shot("4-voice-ready", .voice, Access(accessibility: true, microphone: .allowed, speech: .ready))
-        try await shot("5-shortcuts", .shortcuts)
-        try await shot("6-practice", .practice)
-        try await shot("6-practice-not-ready", .practice) { $0.state = .notInstalled }
+        try await shot("2-engine-missing", .engine) { $0.state = .notInstalled }
+        try await shot("2-engine-other", .engine) { $0.saved.engine = .anthropic }
+        try await shot("3-practice", .practice)
+        try await shot("3-practice-not-ready", .practice) { $0.state = .notInstalled }
 
         let core = FakeCore()
         core.answer = Answer(text: "In a real run I would have typed “hello” in TextEdit.", isError: false, fast: false, model: "claude-sonnet-5-5")
@@ -155,7 +160,7 @@ struct Screenshots {
         model.practise()
         for line in ["Reading TextEdit", "Would type in First Text View"] { model.progress(line) }
         try await wait("the answer") { !model.working }
-        try await shoot("setup-6-practice-done", SetupView(model: model, step: .practice))
+        try await shoot("setup-3-practice-done", SetupView(model: model, step: .practice))
     }
 
     /// The consent, bring-forward and confirmation panels, settled.

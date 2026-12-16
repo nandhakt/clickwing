@@ -47,7 +47,7 @@ struct VoiceCard: View {
         Card {
             AccessRow(
                 title: "Microphone",
-                text: "Lets you speak a request while you hold a key. It becomes text on this Mac, and no sound is kept or sent.",
+                text: "Lets you speak a request while you hold a key. It becomes text on this Mac, and no sound is kept or sent. macOS downloads Apple's speech model for this, once.",
                 chip: microphone
             ) {
                 switch access.microphone {
@@ -57,13 +57,15 @@ struct VoiceCard: View {
                 case .allowed: EmptyView()
                 }
             }
-            Rectangle().fill(RK.color.line).frame(height: RK.component.borderWidth)
-            AccessRow(title: "Speech model", text: speechText, chip: speech) {
-                switch access.speech {
-                case .missing, .failed:
-                    Button("Download model") { Task { await access.fetchSpeech() } }.buttonStyle(.rkSecondary)
-                case .downloading(let done): ProgressBar(label: "Downloading the speech model", done: done)
-                case .unknown, .ready, .unsupported: EmptyView()
+            if access.microphone == .allowed, access.speech != .ready {
+                Rectangle().fill(RK.color.line).frame(height: RK.component.borderWidth)
+                AccessRow(title: "Speech model", text: speechText, chip: speech) {
+                    switch access.speech {
+                    case .missing, .failed:
+                        Button("Download model") { Task { await access.fetchSpeech() } }.buttonStyle(.rkSecondary)
+                    case .downloading(let done): ProgressBar(label: "Downloading the speech model", done: done)
+                    case .unknown, .ready, .unsupported: EmptyView()
+                    }
                 }
             }
         }

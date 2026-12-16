@@ -211,7 +211,7 @@ When bringing forward:
 - Pre-typing check, right before keys are sent: the app is frontmost, its window is the key window, the field is focused, and a fresh read matches the target (role, label, frame) and is not secure. If any part fails, nothing is sent and the step returns `driver_error`.
 - The whole text goes in one call of real key events (`type --headed --stdin`), keyboard only, never one key at a time.
 - Any hardware key press or click, or pointer movement beyond 25 px, while the app is in front for the step stops it (Kill switch).
-- Afterwards the core gives the front back to the app that had it, whatever happened, unless the person switched app meanwhile. The working pill shows throughout.
+- Afterwards the core gives the front back to the app that had it, whatever happened, unless the person switched app meanwhile. The floating logo shows throughout.
 - Every gate rule still applies to the typed text: line breaks, consequential words, the caution rule, secure fields and confirmation.
 
 ### Confirmation panel
@@ -253,7 +253,7 @@ Reaching 40 actions or 120 seconds, or a second refusal by the person, ends the 
 
 ### Dry-run
 
-In Dry-run the gate runs every check, draws each target on the overlay and executes nothing. Step results read `previewed`. A step without a target, such as `key`, outlines the focused element. The outlines stay after the turn, so the person can look at them, until the request panel closes or the next turn starts.
+In Dry-run the gate runs every check, draws each target on the overlay and executes nothing. Step results read `previewed`. A step without a target, such as `key`, outlines the focused element. The outlines stay after the turn, so the person can look at them, until its card is closed or the next turn starts. If it left no card, they go with the logo.
 
 ## Desktop control
 
@@ -330,12 +330,12 @@ ClickWing takes requests by keyboard or push-to-talk, reads apps as text first, 
 ### Speech
 
 - Engine: Apple `SpeechAnalyzer` with a `SpeechTranscriber` module, on the Mac. The language model is fetched through `AssetInventory` during onboarding.
-- Audio comes from an `AVCaptureSession`, from the microphone that is chosen in System Settings. The panel says "Speak now" once sound arrives, which takes a Bluetooth microphone a second or two. Buffers are never written to disk and never sent to a provider in 1.0.
-- Push-to-talk: hold the shortcut to speak, release to send, Escape to discard. Partial results show live in the panel, which opens without taking the keyboard. The microphone is open only while the shortcut is held, and for a tenth of a second after it, so that the last word is whole.
+- Audio comes from an `AVCaptureSession`, from the microphone that is chosen in System Settings. The floating logo says "One moment", and "Listening" once sound arrives, which takes a Bluetooth microphone a second or two. Buffers are never written to disk and never sent to a provider in 1.0.
+- Push-to-talk: hold the shortcut to speak, release to send, Escape to discard. Nothing opens for it but the floating logo. What was heard is shown there in one line once it is sent, so that a wrong word can be stopped. The microphone is open only while the shortcut is held, and for a tenth of a second after it, so that the last word is whole.
 - The default is the right Option key held alone. A listen-only event tap sees it, which needs only the Accessibility grant. Between uses the tap gets modifier keys and nothing else; only while the key is down does a second one see other keys and clicks, and any of them means that the key is being used for something else: what was said is discarded. It keeps none of them. Only hardware events count. The microphone opens once the key has been down for a quarter of a second, so that typing a character with Option does not open it. Pressing it counts as the person's own input during a turn.
 - The person can choose another modifier key on the right, or a combination, which is a system-registered hotkey as the panel's is.
 - If it is held for 60 seconds, listening ends and nothing is sent: a release that macOS did not report must not leave the microphone open.
-- The words "stop" and "cancel", spoken alone while the key is held, abort the current turn without reaching a model. While a turn runs they act as soon as they are heard, before the release. With no turn running they do nothing. Anything else said during a turn is not sent, and the panel says so.
+- The words "stop" and "cancel", spoken alone while the key is held, abort the current turn without reaching a model. While a turn runs they act as soon as they are heard, before the release. With no turn running they do nothing. Anything else said during a turn is not sent, and the logo says so.
 
 ### Reading apps as text
 
@@ -622,7 +622,7 @@ Rules for the fast path:
 - **Same gate.** A fast-path step is an ordinary `Action`. "Click Send" matches quickly and still raises the confirmation panel, because Send is tier 3.
 - **No Return key.** "Press enter" is never a fast-path command; it goes through an engine turn and the gate's Return rules.
 - **Fresh state.** The fast path uses only a snapshot taken for this request. If none exists it takes one first.
-- **Visible.** The panel shows which path handled the request, so people learn what is instant.
+- **Visible.** A fast request ends with "Done" and what was done ("Scrolled down"), and no card. No model is named, because none was used.
 - **No engine needed.** A fast command works with no engine set up. When the rules find no target, nothing has been done and the request goes to the engine. A command that the gate or the person refused, or that the app did not carry out, ends there.
 - **"Stop" with nothing running** does nothing and reaches no model.
 
@@ -649,13 +649,20 @@ Every ClickWing screen uses the ReplaceKit App Design System. ClickWing's part o
 
 - The menu bar icon has five states: idle, listening, working, waiting for you, paused.
 - The menu holds the mode switch (Dry-run or Background), engine and model, Stop, Allowed apps, Settings, Set up ClickWing and Quit.
-- The request panel opens on a configurable shortcut (default: Option + Shift + Space). It is a non-activating panel, so the target app keeps focus.
-- While it is empty it says how to speak and gives examples. Every shortcut is written in words, and one press brings back its default.
-- The panel shows the text field, the live transcript, the engine in use, one line per action ("Reading Mail", "Clicked Reply") and the final answer. Beside the answer it always names the model that actually answered, as the reply gives it, not the model asked for.
+- The request panel opens on a configurable shortcut (default: Option + Shift + Space), from the menu, or by a click on the floating logo. It is a non-activating panel, so the target app keeps focus.
+- It is a box to type in, with Send, and nothing else. It closes when the request is sent. The engine is named in Settings and in the menu. Only what differs from the usual is said in it: "Dry-run" and "Local only".
+- **Cards.** The same panel comes by itself, without the box, only when there is something to read or to decide: the model's answer, its question, a pause, or why a request did not finish. It goes when that is settled. A request that ran on the fast path, or that the person stopped, leaves no card.
+- Beside the answer it always names the model that actually answered, as the reply gives it, not the model asked for. The answer is shown even when every step worked: it is where a model says that it could not do something.
+- During a turn a click on the logo shows one line per action ("Reading Mail", "Clicked Reply").
+- Every shortcut is written in words, and one press brings back its default.
 
-### Working indicator
+### The floating logo
 
-While a turn is active a pill reads "ClickWing is working in Mail. Press Escape twice to stop" and the target window is outlined. This cannot be turned off.
+- While ClickWing listens or works, its logo floats near the top of the display the pointer is on, with one or two words below it: "One moment", "Listening", "Working in Mail", "Waiting for you", "Paused", "Stopping", and for a moment at the end "Done" or "Stopped". While it works a line below gives the request. This cannot be turned off.
+- A stop button beside the words ends the turn, or discards what is being said. Its tooltip says that Escape twice does too.
+- The target window is outlined during a turn.
+- When nothing that was said was sent, the logo says why, for a few seconds. Only what needs a button, such as a permission, gets a card.
+- It never takes the keyboard. Clicks beside it go to what is under it. The model draws nothing in it.
 
 ### Overlay
 
@@ -671,20 +678,19 @@ While a turn is active a pill reads "ClickWing is working in Mail. Press Escape 
 - `abort()` sets an atomic flag that the gate checks before every step, ends a driver command that is running (except a key press, which is over in a moment and whose keys must come up again), empties the action queue, cancels any open confirmation, interrupts the engine and clears the model layer. The action log gets a line that says which route stopped the turn.
 - Three more routes call the same function: the Stop menu item, a system-registered hotkey that does not depend on the tap (Control + Option + Escape, registered only while a turn runs), and the spoken word "stop".
 - Watchdog: if macOS disables the tap, re-enable it. If it is not back within 1 second, pause automation and say why. It goes on by itself once the tap is back. A turn that starts without the tap is paused from its first step.
-- **Paused** means that the next step waits, not that the turn is over. The request panel says why, without taking the keyboard, and offers Continue and Stop. While the tap is down there is no Continue, as the turn goes on by itself. Continue is input from the person, so the turn clock starts again.
+- **Paused** means that the next step waits, not that the turn is over. A card says why, without taking the keyboard, and offers Continue; the logo has Stop. While the tap is down there is no Continue, as the turn goes on by itself. Continue is input from the person, so the turn clock starts again.
 - **The person's own switch of app stands.** When a step ends with another app in front, the focus guard gives the front back, unless the person moved it: there was a hardware click or an app-switching key (Command + Tab, Control + an arrow) during the step, or any hardware input and the app now in front is not the step's. Then the front stays where the person put it and the turn is paused. Switching between steps changes nothing: each step takes the app then in front as the person's.
 - While ClickWing has an app in front to type (Bringing an app forward to type), any hardware key press, click or pointer movement beyond 25 px stops the step, gives the front back (unless the person switched app) and pauses the turn. The step returns `driver_error` with the error `INPUT`, and part of the text may have been typed. In Drive mode (1.1), hardware mouse movement beyond 25 px pauses the turn.
 
 ### Onboarding
 
-1. What ClickWing can see and do, in plain words, including what is sent to the chosen provider.
-2. Choose an engine. An installed Claude Code is detected and shows its sign-in state; API key and Ollama are the alternatives.
-3. Grant Accessibility, with a live check that turns green.
-4. Grant Microphone and fetch the speech model. Skippable for typed-only use.
-5. Set the two shortcuts, the panel's and push-to-talk's. Each is shown with a Change button. A shortcut that macOS uses too gets a warning that names what macOS uses it for, here and in Settings; the two for switching input source get it even while they are off.
-6. A practice run in Dry-run against TextEdit, on an empty page that ClickWing opens behind the window.
+1. Let ClickWing use your apps. One sentence on what it asks before doing. Accessibility, with a live check that turns green, and the microphone, which can be left off by those who would rather type. Once the microphone is allowed the speech model is fetched without another question.
+2. Choose your AI, and what is sent to it. An installed Claude Code is detected and shows its sign-in state; the others are behind "Use another AI".
+3. Try it once. The push-to-talk shortcut with its Change button, how to stop, and a practice run in Dry-run against TextEdit, on an empty page that ClickWing opens behind the window.
 
-Setup opens at every launch until it has been finished once, and from the menu at any time. Step 3 cannot be passed without the permission. The permissions are also shown, live, in Settings under Privacy, and a request made without Accessibility says what is missing and starts nothing.
+The panel's shortcut is in Settings with the other one. A shortcut that macOS uses too gets a warning that names what macOS uses it for, here and in Settings; the two for switching input source get it even while they are off.
+
+Setup opens at every launch until it has been finished once, and from the menu at any time. Step 1 cannot be passed without Accessibility. The permissions are also shown, live, in Settings under Privacy, and a request made without Accessibility says what is missing and starts nothing.
 
 | Permission | Needed for | Asked |
 | --- | --- | --- |

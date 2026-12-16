@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The request panel: it takes the keys without making ClickWing the active app, so the app the
-/// person was in stays in front.
+/// The request panel: a box to type in when the person opens it, and a card when there is
+/// something to read or to decide. It takes the keys without making ClickWing the active app, so
+/// the app the person was in stays in front.
 final class RequestPanel: NSPanel {
     private let model: Model
 
@@ -15,7 +16,8 @@ final class RequestPanel: NSPanel {
         (isOpaque, backgroundColor, hasShadow) = (false, .clear, true)
         (hidesOnDeactivate, isReleasedWhenClosed, isMovableByWindowBackground) = (false, false, true)
         title = "ClickWing"
-        let view = RequestView(model: model, close: { [weak self] in self?.close() }, openSettings: openSettings)
+        let view = RequestView(
+            model: model, close: { [weak self] in self?.close() }, hide: { [weak self] in self?.orderOut(nil) }, openSettings: openSettings)
         let host = NSHostingController(rootView: view)
         host.sizingOptions = .preferredContentSize
         contentViewController = host
@@ -31,15 +33,24 @@ final class RequestPanel: NSPanel {
         super.setFrame(new, display: display)
     }
 
-    /// Closing it puts away what Dry-run left on screen.
+    /// Closing it puts away what it showed, and what Dry-run left on screen.
     override func close() {
         super.close()
-        model.overlay.clearTargets()
+        model.typing = false
+        model.clear()
     }
 
-    /// A pause shows it without taking the keyboard: the person is using it.
-    func show(takingKeys: Bool = true) {
-        if takingKeys, !isKeyWindow { model.readAhead() }
+    /// To type in, or during a turn to see its steps.
+    func open() {
+        if !model.working {
+            model.typing = true
+            model.readAhead()
+        }
+        show(takingKeys: true)
+    }
+
+    /// A card for the person. Only a question takes the keyboard: they may be using it.
+    func show(takingKeys: Bool) {
         if !isVisible, let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
             contentView?.layoutSubtreeIfNeeded()
             let area = screen.visibleFrame
@@ -48,107 +59,66 @@ final class RequestPanel: NSPanel {
         if takingKeys { makeKeyAndOrderFront(nil) } else { orderFrontRegardless() }
     }
 
-    func toggle() { isVisible && isKeyWindow ? close() : show() }
+    func toggle() { isVisible && isKeyWindow ? close() : open() }
 }
 
 struct RequestView: View {
     let model: Model
     var close: () -> Void = {}
+    /// Takes the panel away and keeps what it showed.
+    var hide: () -> Void = {}
     var openSettings: () -> Void = {}
     @State private var text = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: RK.space.s12) {
-            header.zIndex(1)
-            if let heard = model.hearing { HearingBlock(model: model, heard: heard) } else { entry }
-            if let why = model.notHeard { NotHeardCallout(model: model, why: why, openSettings: openSettings) }
+            if model.typing { entry.zIndex(1) }
             if model.settingsRefused { RefusedCallout(model: model) }
-            if model.request.isEmpty, model.hearing == nil { HowTo(model: model) }
-            if !model.request.isEmpty {
-                Rectangle().fill(RK.color.line).frame(height: RK.component.borderWidth)
-                TurnBlock(model: model)
+            if model.working || model.hasCard {
+                HStack(alignment: .top, spacing: RK.space.s8) {
+                    if let why = model.notHeard, !model.working {
+                        NotHeardCallout(model: model, why: why, openSettings: openSettings)
+                    } else {
+                        TurnBlock(model: model)
+                    }
+                    if !model.typing { closeButton }
+                }
+                .zIndex(1)
             }
         }
         .padding(RK.space.s16)
         .frame(width: Metrics.panelWidth)
         .surface(RK.color.bg, border: RK.color.lineCard, radius: RK.radius.card)
-    }
-
-    private var header: some View {
-        HStack(spacing: RK.space.s8) {
-            Text(engine).type(RK.type.label).foregroundStyle(RK.color.inkMuted).lineLimit(1)
-            if onThisMac(settings: model.settings) { StatusChip(kind: .ready, text: "Local only") }
-            if model.settings.mode == .dryRun { StatusChip(kind: .neutral, text: "Dry-run") }
-            switch model.state {
-            case .idle: EmptyView()
-            case .listening: StatusChip(kind: .progress, text: "Listening")
-            case .working: StatusChip(kind: .progress, text: model.stopping ? "Stopping" : "Working")
-            case .paused: StatusChip(kind: .attention, text: "Paused")
-            case .waiting: StatusChip(kind: .attention, text: "Waiting for you")
-            }
-            Spacer(minLength: 0)
-            IconButton(icon: "gear", label: "Open Settings", action: openSettings)
-            IconButton(icon: "x", label: "Close", action: close)
+        .onChange(of: [model.working, model.hasCard]) {
+            if !model.hasCard, !model.typing { hide() }
         }
-    }
-
-    private var engine: String {
-        [model.settings.engine.label, model.settings.model].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     private var entry: some View {
         HStack(spacing: RK.space.s8) {
             TextBox(label: "Request", text: $text, placeholder: "What should ClickWing do?", focusFirst: true, onSubmit: send)
-                .disabled(model.working)
-            if model.working {
-                Button("Stop") { model.stop(.panel) }.buttonStyle(.rkSecondary)
-                    .keyboardShortcut(".", modifiers: .command).disabled(model.stopping)
-            } else {
-                Button("Send", action: send).buttonStyle(.rkPrimary)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
+            ModeChips(model: model)
+            Button("Send", action: send).buttonStyle(.rkPrimary)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            closeButton
         }
     }
 
+    private var closeButton: some View { IconButton(icon: "x", label: "Close", action: close) }
+
     private func send() {
-        guard !model.working else { return }
         model.send(text)
         text = ""
     }
-
 }
 
-/// What to do with an empty panel.
-struct HowTo: View {
+/// What differs from the usual way to run. Nothing for most people.
+private struct ModeChips: View {
     let model: Model
 
     var body: some View {
-        VStack(alignment: .leading, spacing: RK.space.s4) {
-            if model.access.cannotListen == nil {
-                Text("To speak: hold \(model.settings.talk.label), talk, and let go.")
-            }
-            Text("Try “Scroll down”, “Switch to Safari” or “Open TextEdit and type hello”.")
-        }
-        .type(RK.type.label).foregroundStyle(RK.color.inkMuted)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// What push-to-talk hears, in the place of the text field.
-struct HearingBlock: View {
-    let model: Model
-    let heard: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: RK.space.s4) {
-            Text(verbatim: !heard.isEmpty ? heard : model.microphoneOpen ? "Speak now" : "One moment").type(RK.type.body)
-                .foregroundStyle(heard.isEmpty ? RK.color.inkMuted : RK.color.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(model.working ? "Say “stop” to end the request." : "Let go to send. Press Escape to discard.")
-                .type(RK.type.label).foregroundStyle(RK.color.inkMuted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        if onThisMac(settings: model.settings) { StatusChip(kind: .ready, text: "Local only") }
+        if model.settings.mode == .dryRun { StatusChip(kind: .neutral, text: "Dry-run") }
     }
 }
 
@@ -174,14 +144,16 @@ struct TurnBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: RK.space.s12) {
-            Text(verbatim: model.request).type(RK.type.ui, weight: .semibold).foregroundStyle(RK.color.ink)
-                .lineLimit(2)
-            if !model.lines.isEmpty { steps }
+            HStack(spacing: RK.space.s8) {
+                Text(verbatim: model.request).type(RK.type.ui, weight: .semibold).foregroundStyle(RK.color.ink).lineLimit(2)
+                Spacer(minLength: 0)
+                ModeChips(model: model)
+            }
+            // Over, the answer says it all, but for a Dry-run, whose steps are what it is for.
+            if !model.lines.isEmpty, model.working || model.practised || model.settings.mode == .dryRun { steps }
             if let why = model.paused { PausedCallout(model: model, why: why) }
             if let question = model.question { QuestionBlock(question: question, reply: model.reply) }
-            if let answer = model.answer {
-                if answer.fast { FastBlock(answer: answer) } else { AnswerBlock(answer: answer) }
-            }
+            if let answer = model.answer, !answer.fast { AnswerBlock(answer: answer) }
             if let problem = model.problem { ProblemCallout(problem: problem) }
         }
     }
@@ -202,19 +174,6 @@ struct TurnBlock: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// ClickWing did it by its own fixed rules. Its own words, so nothing here is purple.
-struct FastBlock: View {
-    let answer: Answer
-
-    var body: some View {
-        HStack(spacing: RK.space.s8) {
-            StatusChip(kind: .ready, text: "Instant")
-            Text(answer.text).type(RK.type.label).foregroundStyle(RK.color.inkSecondary)
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 

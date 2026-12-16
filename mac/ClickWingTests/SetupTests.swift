@@ -18,7 +18,7 @@ struct SetupTests {
         for (i, step) in SetupStep.allCases.enumerated() {
             for access in [Access(accessibility: false), Access(accessibility: true, microphone: .allowed, speech: .ready)] {
                 let found = read(Model(core: FakeCore(), access: access), step)
-                #expect(found.contains { $0.text.contains(step.title) } && found.contains { $0.text.contains("Step \(i + 1) of 6") })
+                #expect(found.contains { $0.text.contains(step.title) } && found.contains { $0.text.contains("Step \(i + 1) of 3") })
                 let nameless = found.filter { ($0.role.map(controls.contains) ?? false) && $0.text.isEmpty }
                 #expect(nameless.isEmpty, "\(step)")
             }
@@ -30,7 +30,7 @@ struct SetupTests {
         let words = SetupStep.allCases.flatMap { read(model, $0) }.map(\.text).joined(separator: "\n")
         #expect(words.contains(Access.pane) && words.contains("Microphone"))
         #expect(!words.contains("Input Monitoring") && !words.contains("Screen Recording"), "\(words)")
-        #expect(words.contains("Skip, I will type"))
+        #expect(words.contains("if you would rather type"))
         let usage = Bundle.main.infoDictionary?.keys.filter { $0.hasSuffix("UsageDescription") }
         #expect(usage == ["NSMicrophoneUsageDescription"])
     }

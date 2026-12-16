@@ -64,6 +64,8 @@ final class Access {
         guard live else { return }
         _ = await AVCaptureDevice.requestAccess(for: .audio)
         refresh()
+        // The one other thing that speaking needs, so nobody has to ask for it.
+        if microphone == .allowed, speech == .missing { await fetchSpeech() }
     }
 
     /// Why push-to-talk cannot start. A model not yet looked for is found out by trying.

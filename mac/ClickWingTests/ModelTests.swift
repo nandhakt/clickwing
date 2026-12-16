@@ -18,18 +18,19 @@ struct ModelTests {
         #expect(read.contains("Done: hello") && read.contains("AI"), "\(read)")
     }
 
-    @Test func anInstantCommandSaysThatNoModelWasUsed() async throws {
+    @Test func anInstantCommandIsDoneWithoutACard() async throws {
         let core = FakeCore()
         core.answer = Answer(text: "No model was used.", isError: false, fast: true, model: "")
         let model = Model(core: core)
         model.readAhead()
         try await wait("the window") { core.readsAhead == 1 }
         model.send("click Save")
+        model.progress("Clicked Save")
         model.readAhead() // not during a turn
         try await wait("the end") { !model.working }
-        let read = spoken(RequestView(model: model)).map(\.text).joined(separator: "\n")
-        #expect(read.contains("Instant") && read.contains("No model was used."), "\(read)")
-        #expect(!read.contains("Answered by") && core.readsAhead == 1)
+        #expect(!model.hasCard && core.readsAhead == 1)
+        let read = spoken(LogoView(model: model)).map(\.text).joined(separator: "\n")
+        #expect(read.contains("Done") && read.contains("Clicked Save") && !read.contains("AI"), "\(read)")
     }
 
     @Test func aTurnThatEndsInAnErrorShowsClickWingsWordsAndNoAnswer() async throws {
@@ -45,6 +46,7 @@ struct ModelTests {
         let core = FakeCore()
         core.refused = true
         let model = Model(core: core)
+        model.typing = true
         for view in [spoken(RequestView(model: model)), spoken(SettingsView(model: model, place: SettingsPlace()))] {
             #expect(view.contains { $0.text.contains("Your settings were reset") })
         }
@@ -88,7 +90,11 @@ struct ModelTests {
         core.saved.allowed = [AppEntry(name: "TextEdit", bundleId: "com.apple.TextEdit", teamId: "Apple")]
         let model = Model(core: core)
         let controls: Set<NSAccessibility.Role> = [.button, .textField, .checkBox, .radioButton, .popUpButton]
+        model.typing = true
         var views = [spoken(RequestView(model: model))]
+        model.listen(true)
+        views.append(spoken(LogoView(model: model)))
+        model.listen(false)
         for section in SettingsSection.allCases {
             let place = SettingsPlace()
             place.section = section

@@ -65,19 +65,19 @@ struct KillSwitchTests {
         model.turnChanged = { if model.working { guarding.begin() } else { guarding.end() } }
         model.send("go")
         let start = ContinuousClock.now
-        #expect(model.paused == nil && model.overlay.pill == .working)
+        #expect(model.paused == nil && model.sign?.word == "Working")
         (allowed, alive) = (false, false)
         guarding.check(at: start)
         guarding.check(at: start + .seconds(0.9))
         #expect(model.paused == nil, "macOS may give it back at once")
         guarding.check(at: start + .seconds(1))
         guarding.check(at: start + .seconds(2))
-        #expect(model.state == .paused && model.overlay.pill == .noEscape && told == 1)
+        #expect(model.state == .paused && model.sign?.word == "Paused" && told == 1)
         let read = spoken(RequestView(model: model)).map(\.text).joined(separator: "\n")
         #expect(read.contains("you press Escape") && !read.contains("Continue"), "\(read)")
         (allowed, alive) = (true, true)
         guarding.check(at: start + .seconds(3))
-        #expect(model.state == .working && model.overlay.pill == .working)
+        #expect(model.state == .working && model.sign?.word == "Working")
         try await wait("the end") { !model.working }
         #expect(closed == 2, "the dead one, and the last at the end of the turn")
 
@@ -105,7 +105,7 @@ struct KillSwitchTests {
             model.send("go")
             try await wait("the pause") { model.state == .paused }
             try await Task.sleep(for: .milliseconds(50))
-            #expect(waited == [false] && model.overlay.pill == .paused)
+            #expect(waited == [false] && model.sign?.word == "Paused")
             let read = spoken(RequestView(model: model)).map(\.text).joined(separator: "\n")
             #expect(read.contains("You switched to Notes.") && read.contains("Continue"), "\(read)")
             #expect(MenuBar.items(model).first?.title == "Paused")
