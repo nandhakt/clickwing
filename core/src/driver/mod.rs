@@ -371,6 +371,11 @@ impl Driver {
         }
     }
 
+    /// What a live read finds of a target, after the same check as before an action.
+    pub fn live(&mut self, target: &str) -> Result<Facts, DriverError> {
+        self.verify(target).map(|(_, now)| now)
+    }
+
     /// A field's text, read live after the same check as before an action, for typing by
     /// setting the value (D20). None is an empty field. A secure field is never read.
     pub fn live_value(&mut self, target: &str) -> Result<Option<String>, DriverError> {

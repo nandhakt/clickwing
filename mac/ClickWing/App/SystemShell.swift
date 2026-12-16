@@ -63,6 +63,10 @@ final class SystemShell: MacShell, @unchecked Sendable {
         TargetProbe.isRichText(pid: pid(app), frame: element.frame?.rect)
     }
 
+    func scroll(app: String, area: Element, direction: String) -> Bool? {
+        TargetProbe.scroll(pid: pid(app), frame: area.frame?.rect, direction: direction)
+    }
+
     private func pid(_ app: String) -> pid_t { running(app)?.processIdentifier ?? 0 }
 
     /// The window is raised first, so that it is the key window once its app is in front. The core

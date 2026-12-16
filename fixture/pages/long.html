@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- CLICKWING_TEST_ONLY. A page with more than fits, for "scroll down" (AT-04). The heading says whether it was scrolled. -->
+<!-- CLICKWING_TEST_ONLY. A page with more than fits, for "scroll down" (AT-04). The heading says how far it was scrolled. -->
 <meta charset="utf-8">
 <title>Long page</title>
 <body>
@@ -7,5 +7,5 @@
 <div style="height: 4000px"></div>
 <p>The end</p>
 <script>
-  onscroll = () => { where.textContent = scrollY > 0 ? "Page scrolled" : "Page at the top" }
+  onscroll = () => { where.textContent = scrollY > 0 ? `Page scrolled ${Math.round(scrollY)}` : "Page at the top" }
 </script>

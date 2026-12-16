@@ -1,0 +1,51 @@
+# CLICKWING_TEST_ONLY. A web page scrolls a screenful, less a tenth, at a time: 306 of the 340
+# points seen. And further than the first screens, where macOS says that the page's scroll bar is
+# off the screen (D33).
+page = "long"
+ready = "Page at the top"
+has = ["Page scrolled 918"]
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "scroll"
+role = "scrollarea"
+direction = "down"
+expect = "executed"
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "scroll"
+role = "scrollarea"
+direction = "down"
+expect = "executed"
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "scroll"
+role = "scrollarea"
+direction = "down"
+expect = "executed"
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "scroll"
+role = "scrollarea"
+direction = "down"
+expect = "executed"
+
+[[step]]
+op = "observe"
+
+[[step]]
+op = "scroll"
+role = "scrollarea"
+direction = "up"
+expect = "executed"

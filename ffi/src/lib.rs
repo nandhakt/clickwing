@@ -187,6 +187,7 @@ pub trait MacShell: Send + Sync {
     fn activate(&self, bundle_id: String) -> bool;
     fn open_window(&self, bundle_id: String);
     fn is_rich_text(&self, app: String, element: Element) -> bool;
+    fn scroll(&self, app: String, area: Element, direction: String) -> Option<bool>;
     fn frontmost(&self) -> Option<String>;
     fn allow_forward(&self, app: String) -> bool;
     fn bring_forward(&self, app: String, element: Element) -> bool;
@@ -224,6 +225,9 @@ impl Shell for Forward {
     }
     fn is_rich_text(&self, app: &str, facts: &Facts) -> bool {
         self.0.is_rich_text(app.into(), facts.into())
+    }
+    fn scroll(&mut self, app: &str, area: &Facts, direction: &str) -> Option<bool> {
+        self.0.scroll(app.into(), area.into(), direction.into())
     }
     fn frontmost(&self) -> Option<String> {
         self.0.frontmost()

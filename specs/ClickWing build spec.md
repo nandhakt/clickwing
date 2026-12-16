@@ -274,7 +274,7 @@ All reading and acting on other apps goes through one pinned `agent-desktop` rel
 | Click | `click`, `double-click`, `right-click` | By ref |
 | Type | `type --stdin`, `set-value --stdin`; `type --headed --stdin` only when bringing an app forward to type | Text goes on stdin so it never appears in process arguments. `type` into a web field that is not rich text is sent as `set-value` of the field's text plus the new text, read back (Bringing an app forward to type). `set_value` on rich text is refused: the text changes but the page never hears it |
 | Keys | `press <combo> --app <name>` | Key names validated against an allow-list first. Takes an app or window, not a ref |
-| Scroll | `scroll`, `scroll-to` |  |
+| Scroll | `scroll`, only for an area with no scroll bar | The shell scrolls by one screenful less a tenth, by setting the area's scroll bar, once the gate has allowed the step and the driver has read the target again. It waits up to half a second to see the bar move. The driver's `scroll` moves three tenths of the whole page and reports a web page as failed, because it looks before the page has moved |
 | Controls | `select`, `toggle`, `check`, `uncheck`, `expand`, `collapse`, `focus` |  |
 | Apps and windows | `launch`, `list-apps`, `list-windows` | Lists also feed consent and target facts, including the owning process, and show the key window for the pre-typing check. If `launch` leaves the app with no window, the shell asks Launch Services to open the app again without bringing it forward, as a click on its Dock icon would. This is part of the `launch` step the gate has already allowed |
 | Wait | `wait` | Bounded to 5 seconds per step |
@@ -302,7 +302,7 @@ The gate needs role, label, frame, owning process, whether the field is secure a
 | Secure field | Snapshot, `states: ["secure"]`; the value is absent and typing is not offered |
 | Default button of a dialog | Not in the driver. `TargetProbe` |
 
-`TargetProbe` is required. It lives in the shell and asks the accessibility API about the element at the target's position: whether it is the default button of its window or sheet, and whether a web text element is a text area or rich text editor (`AXTextArea` inside web content; the driver calls every web text element `textfield`). The core calls it before classifying a step on any element, and before `type` or `set_value` on web content. If it cannot find out, it gives the answer that asks the person.
+`TargetProbe` is required. It lives in the shell and asks the accessibility API about the element at the target's position: whether it is the default button of its window or sheet, and whether a web text element is a text area or rich text editor (`AXTextArea` inside web content; the driver calls every web text element `textfield`). Beside that it raises a window to type in and scrolls, each only as part of a step that the gate has allowed. The core asks it those two questions before classifying a step on any element, and before `type` or `set_value` on web content. If it cannot find out, it gives the answer that asks the person.
 
 ### Modes
 

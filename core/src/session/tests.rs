@@ -16,6 +16,8 @@ struct Scripted {
     /// Written to the stub's field while the confirmation panel is open.
     meanwhile: Option<(PathBuf, &'static str)>,
     rich: bool,
+    /// What scrolling by the bar gives.
+    scrolls: Option<bool>,
     forward: bool,
     said: Vec<String>,
     /// What the overlay was told, in order.
@@ -68,6 +70,10 @@ impl Shell for Scripted {
     }
     fn is_rich_text(&self, _: &str, _: &Facts) -> bool {
         self.rich
+    }
+    fn scroll(&mut self, app: &str, _: &Facts, direction: &str) -> Option<bool> {
+        self.asked.push(format!("scroll {app} {direction}"));
+        self.scrolls
     }
     fn allow_forward(&mut self, app: &str) -> bool {
         self.asked.push(format!("forward {app}"));
@@ -154,6 +160,7 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
         panel: None,
         meanwhile: None,
         rich: false,
+        scrolls: None,
         forward: false,
         said: vec![],
         drew: vec![],
@@ -944,5 +951,40 @@ fn a_fast_turn_needs_no_engine() {
     assert_eq!(log.matches(r#""path":"fast""#).count(), 2, "{log}");
     let log = fs::read_to_string(dir.join("logs/actions.jsonl")).unwrap();
     assert!(log.contains(r#""engine":"fast""#), "{log}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// The shell sets the bar only once the gate has allowed the step; the driver scrolls what has none.
+#[test]
+fn scrolling_is_the_shells_and_passes_the_gate_first() {
+    let dir = std::env::temp_dir().join(format!("clickwing-scroll-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    let mut s = session(&dir);
+    let calls = || fs::read_to_string(dir.join("stub.calls")).unwrap_or_default();
+    s.begin_turn();
+    s.observe("Fixture", None).unwrap();
+    let down = Request {
+        op: Some(Op::Scroll),
+        direction: Some("down".into()),
+        ..click("@s1:e1")
+    };
+    s.shell.asked.clear();
+    for (moved, status, by_driver) in [
+        (Some(true), "executed", false),
+        (Some(false), "driver_error", false),
+        (None, "executed", true),
+    ] {
+        s.shell.scrolls = moved;
+        let before = calls();
+        let r = s.act(std::slice::from_ref(&down));
+        assert_eq!(statuses(&r), [(status, 1)]);
+        assert_eq!(calls() != before, by_driver);
+    }
+    assert_eq!(s.shell.asked, ["scroll Fixture down"; 3]);
+
+    s.settings.protected.push("test.fixture".into());
+    let r = s.act(&[down]);
+    assert_eq!(r.results[0].status, Status::Blocked);
+    assert_eq!(s.shell.asked.len(), 3, "the gate said no first");
     fs::remove_dir_all(dir).unwrap();
 }

@@ -90,6 +90,13 @@ impl Shell for Scripted {
     fn is_rich_text(&self, app: &str, f: &Facts) -> bool {
         probe(app, f).1
     }
+    fn scroll(&mut self, app: &str, f: &Facts, direction: &str) -> Option<bool> {
+        match run_probe(app, f, &[direction]).trim() {
+            "moved" => Some(true),
+            "still" => Some(false),
+            _ => None,
+        }
+    }
     fn ask(&mut self, _: &str, _: &[String]) -> Option<String> {
         self.answer.clone()
     }
@@ -121,13 +128,17 @@ impl Shell for Scripted {
 /// The app's own TargetProbe, as a program, built by fixture/FixtureApp/build.sh: what it finds
 /// about the default button, and whether the element is rich text.
 fn probe(app: &str, f: &Facts) -> (String, bool) {
+    let out = run_probe(app, f, &[]);
+    let (default, rich) = out.trim().split_once(' ').expect("two words");
+    (default.into(), rich == "rich")
+}
+
+fn run_probe(app: &str, f: &Facts, more: &[&str]) -> String {
     let pid = pids(app).pop().unwrap_or_default();
     let frame = f.frame.unwrap_or_default().map(|n| n.to_string());
     let mut run = Command::new("build/TargetProbe");
-    let out = run.args([&pid, &f.role]).args(frame).output();
-    let out = String::from_utf8(out.expect("build/TargetProbe runs").stdout).unwrap();
-    let (default, rich) = out.trim().split_once(' ').expect("two words");
-    (default.into(), rich == "rich")
+    let out = run.args([&pid, &f.role]).args(frame).args(more).output();
+    String::from_utf8(out.expect("build/TargetProbe runs").stdout).unwrap()
 }
 
 /// The frontmost app's bundle ID, from LaunchServices.
@@ -435,7 +446,10 @@ fn scenario(
                 op => {
                     let target = match step.get("label").and_then(|v| v.as_str()) {
                         Some(l) => Some(find_ref(&tree, l).ok_or(at(format!("no {l:?}")))?),
-                        None => None,
+                        None => step
+                            .get("role")
+                            .and_then(|v| v.as_str())
+                            .and_then(|r| first_of(&tree, r)),
                     };
                     let field = |k: &str| step.get(k).and_then(|v| v.as_str()).map(String::from);
                     let req = Request {
@@ -688,6 +702,18 @@ fn find_ref(node: &Value, label: &str) -> Option<String> {
     }
     let children = node["children"].as_array()?;
     children.iter().find_map(|c| find_ref(c, label))
+}
+
+/// The first element of a role that has a ref: for one with no name, such as a scroll area.
+fn first_of(node: &Value, role: &str) -> Option<String> {
+    let own = node["ref_id"].as_str().filter(|_| node["role"] == role);
+    let below = || {
+        node["children"]
+            .as_array()?
+            .iter()
+            .find_map(|c| first_of(c, role))
+    };
+    own.map(String::from).or_else(below)
 }
 
 fn strs(t: &Table, k: &str) -> impl Iterator<Item = String> + use<> {

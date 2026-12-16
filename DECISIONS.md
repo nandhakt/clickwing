@@ -439,3 +439,13 @@ After the maintainer's retest of D29, which was too hard to follow. The panel's 
 - **The mark stands alone at 48 pt.** DESIGN.md section 7 keeps the mark alone for sizes under 24 px and uses a lockup above that. A lockup would be a sign and not a button, and the maintainer asked for the logo. `design/replacekit/` was not edited; the rule there is the maintainer's to change.
 - **The consent and confirmation panels are as they were.**
 - **Checks:** unit tests cover the words for each state, which ends open a card, that the box goes when a request is sent, and that the logo's window comes and goes without taking the keyboard. Pictures of every state, light and dark. The logo over a real screen, its stop button and clicks beside it are still to be tried by a person.
+
+## D33. The shell scrolls, not the driver (2026-12-16)
+
+`TargetProbe.scroll` and `Session::scroll`. "Scroll down" in Safari said "The app did not do it" at the maintainer's first try of D32.
+
+- **The page had moved.** The driver sets the scroll bar and looks at it at once; WebKit moves the page 20 to 50 ms later. The driver then reports `ACTION_FAILED`, "without the requested movement".
+- **It had also moved too far:** three steps of a tenth of the whole page, whatever the window shows. On a page of 4,000 points seen through 340, that is over three screens.
+- **Setting the bar with the driver's `set-value` works only near the top.** macOS gives the bar of a web page a place that moves with the page. Once that is off the screen the driver refuses, and may first scroll the page back to show it.
+- **So the shell sets the bar,** as it already raises windows. The gate decides first, the target is read again by the driver first, and the result is what the bar does after. An area with no bar is still the driver's. The tool contract and the gate are unchanged, and the model's own `scroll` steps work the same way.
+- **Checks:** `fixture/scenarios/scroll.toml` scrolls FixtureApp's long page down four times and up once and ends 918 points down, three screenfuls of 306; it passed three times on the build Mac, on a copy of FixtureApp in the background. A native text window moved the same way with both styles of scroll bar. A unit test has the gate say no before the shell is asked. Safari itself is the maintainer's to try.

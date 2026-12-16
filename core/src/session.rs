@@ -86,6 +86,11 @@ pub trait Shell {
     /// `TargetProbe`: whether this text element is rich text, whose page never hears a set
     /// value. Web text areas count: the accessibility tree cannot tell them from editors.
     fn is_rich_text(&self, app: &str, facts: &Facts) -> bool;
+    /// Scroll this area by one screenful, by its scroll bar. Some(false): nothing moved. None:
+    /// it has no bar to set, so the driver scrolls.
+    fn scroll(&mut self, _app: &str, _area: &Facts, _direction: &str) -> Option<bool> {
+        None
+    }
     /// Bundle ID of the frontmost app.
     fn frontmost(&self) -> Option<String>;
     /// The panel: "ClickWing needs to bring <app> to the front to type here. Allow for this
@@ -667,6 +672,7 @@ impl<S: Shell> Session<S> {
             Some(Step::Type { target: t, text }) if web_text => {
                 self.type_web(&action, &mut target, &app, &t, &text, confirmed)
             }
+            Some(Step::Scroll { target, direction }) => Ok(self.scroll(&app, target, direction)),
             Some(s) => {
                 let done = self.driver.act(&s);
                 if op == Op::Launch && done.is_ok() {
@@ -713,6 +719,21 @@ impl<S: Shell> Session<S> {
             Ok(Err(DriverError::Failed { code, .. })) => {
                 (done(Status::DriverError, Some(code)), None, Some(app))
             }
+        }
+    }
+
+    /// The driver's own `scroll` moves three tenths of the whole page, and says that it failed
+    /// when a web page moves a moment later, as they all do. So the shell sets the bar, after
+    /// the same live check of the target; the driver is for what has no bar.
+    fn scroll(&mut self, app: &str, target: String, direction: String) -> Result<(), DriverError> {
+        let area = self.driver.live(&target)?;
+        match self.shell.scroll(app, &area, &direction) {
+            Some(true) => Ok(()),
+            Some(false) => Err(DriverError::Failed {
+                code: "ACTION_FAILED".into(),
+                message: "nothing moved".into(),
+            }),
+            None => self.driver.act(&Step::Scroll { target, direction }),
         }
     }
 
