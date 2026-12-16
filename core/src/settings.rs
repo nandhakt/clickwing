@@ -81,7 +81,7 @@ pub struct AppSettings {
     /// The request panel's shortcut: a virtual key code and Carbon modifier flags.
     pub panel_key: u32,
     pub panel_modifiers: u32,
-    /// Push-to-talk's shortcut, held while speaking.
+    /// Push-to-talk's shortcut, held while speaking. Without modifiers the key is itself one.
     pub talk_key: u32,
     pub talk_modifiers: u32,
 }
@@ -99,12 +99,12 @@ impl Default for AppSettings {
             allowed: Vec::new(),
             protected: Vec::new(),
             caution_rule: true,
-            // Control + Option + Space.
+            // Option + Shift + Space, which macOS does not use.
             panel_key: 49,
-            panel_modifiers: 0x1000 | 0x0800,
-            // Control + Shift + Space.
-            talk_key: 49,
-            talk_modifiers: 0x1000 | 0x0200,
+            panel_modifiers: 0x0800 | 0x0200,
+            // The right Option key alone.
+            talk_key: 61,
+            talk_modifiers: 0,
         }
     }
 }

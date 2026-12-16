@@ -22,8 +22,31 @@ struct Shortcut: Equatable {
         self.init(key: UInt32(event.keyCode), modifiers: held.reduce(0) { $0 | UInt32($1.1) })
     }
 
+    /// A modifier key on the right that can be held alone: its own mark in an event's flags,
+    /// the flag it shares with the left one, what Carbon calls that, and its name. The left ones are in too many other shortcuts.
+    static let alone: [UInt32: (mark: UInt64, flag: CGEventFlags, carbon: UInt32, name: String)] = [
+        UInt32(kVK_RightOption): (0x40, .maskAlternate, UInt32(optionKey), "Right Option"),
+        UInt32(kVK_RightCommand): (0x10, .maskCommand, UInt32(cmdKey), "Right Command"),
+        UInt32(kVK_RightControl): (0x2000, .maskControl, UInt32(controlKey), "Right Control"),
+    ]
+
+    /// Nil unless the event is one of those keys going down, with no other modifier.
+    init?(aloneIn event: NSEvent) {
+        let key = UInt32(event.keyCode)
+        guard let one = Self.alone[key], UInt64(event.modifierFlags.rawValue) & one.mark != 0,
+            Self.marks.filter({ event.modifierFlags.contains($0.0) }).map({ UInt32($0.1) }) == [one.carbon]
+        else { return nil }
+        self.init(key: key, modifiers: 0)
+    }
+
+    var isAlone: Bool { modifiers == 0 && Self.alone[key] != nil }
+
+    /// The modifiers that are down while it is held.
+    var held: UInt32 { isAlone ? Self.alone[key]?.carbon ?? 0 : modifiers }
+
     var label: String {
-        Self.marks.filter { modifiers & UInt32($0.1) != 0 }.map(\.2).joined(separator: " ") + " " + keyName
+        if isAlone, let name = Self.alone[key]?.name { return name }
+        return Self.marks.filter { modifiers & UInt32($0.1) != 0 }.map(\.2).joined(separator: " ") + " " + keyName
     }
 
     private var keyName: String {

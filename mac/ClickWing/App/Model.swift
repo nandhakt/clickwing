@@ -22,6 +22,8 @@ final class Model {
     private(set) var saveProblem: String?
     var shortcutTaken = false
     var talkTaken = false
+    /// A new shortcut is being chosen: the old ones are off, so that they can be pressed.
+    var choosingShortcut = false { didSet { if choosingShortcut != oldValue { shortcutChanged() } } }
     private(set) var engineStates: [EngineId: EngineState] = [:]
 
     private(set) var working = false

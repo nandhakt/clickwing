@@ -186,6 +186,10 @@ struct Screenshots {
             $0.state = .notInstalled
         }
         try await show("3-shortcuts", .shortcuts)
+        try await show("3-shortcuts-clash", .shortcuts) {
+            $0.saved.shortcut = Shortcut(key: 49, modifiers: 0x1000 | 0x0800)
+            $0.saved.talk = Shortcut(key: 49, modifiers: 0x0100)
+        }
         try await show("4-allowed-empty", .allowed)
         try await show("5-allowed", .allowed) { $0.saved.allowed = apps }
         try await show("6-protected", .protected)

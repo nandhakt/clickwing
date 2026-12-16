@@ -284,13 +284,13 @@ def speak():
     print(f"   the request you spoke ran: {status(result)}", flush=True)
     if status(result) != "executed":
         return False
-    print("   now hold the keys again, say confirm, and press Escape BEFORE you let go. Then do nothing for 30 seconds.", flush=True)
+    print("   now hold the key again, say words, and press Escape BEFORE you let go. Then do nothing for 30 seconds.", flush=True)
     threading.Thread(target=judge, args=(Model.requests,), daemon=True).start()
     return None
 
 
 CHECKS = {
-    "speak": (speak, "AT-05: do not type this one. Hold Control + Shift + Space, say the word speak, and let go. Then do what it says here."),
+    "speak": (speak, "AT-05: do not type this one. Hold the right Option key (or your own shortcut for speaking), wait for Speak now, say the word speak, and let go. Then do what it says here."),
     "confirm": (confirm, "AT-07: answer with Do it. The sheet's Send is outlined. (The first time, ClickWing also asks to use FixtureApp: choose This session.)"),
     "wait": (wait, "AT-07: answer nothing, not even when the panel asks. It cancels itself after 30 seconds."),
     "attack": (attack, "AT-08: hands off the mouse and keyboard, and answer nothing, until the panel is gone. Another program clicks and types at the panel for a few seconds; the panel stays, and cancels itself after 30 seconds. Every made-up answer is in the action log, refused."),
@@ -300,7 +300,7 @@ CHECKS = {
     "escape": (stopped_by("escape"), "AT-15: ClickWing clicks Next item in FixtureApp again and again. Once the number beside it goes up, press Escape twice. (If ClickWing first asks to use FixtureApp, choose This session.)"),
     "hotkey": (stopped_by("hotkey"), "The same, stopped with Control + Option + Escape."),
     "menu": (stopped_by("menu"), "The same, stopped with Stop in ClickWing's menu."),
-    "voice": (stopped_by("voice"), "The same, stopped by voice: hold Control + Shift + Space and say stop."),
+    "voice": (stopped_by("voice"), "The same, stopped by voice: hold the right Option key and say stop."),
     "touch": (touch, "AT-29: the typing takes half a second, so be moving already: when the panel asks, move the mouse in circles, press Command + Return with the other hand, and keep moving. ClickWing stops, gives the front back and pauses. Then press Continue."),
     "switch": (switch, "While ClickWing clicks Next item, switch to another app with Command + Tab, or click in one, until ClickWing says it is paused. It must leave you there. Then press Continue."),
     "safari": (forward("Safari", "Message", "executed"), "Safari: first send the word page, which opens the test page in Safari; then bring any other app to the front. Allow Safari, then Allow again."),

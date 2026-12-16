@@ -210,35 +210,15 @@ struct ShortcutsSection: View {
     @State private var loginProblem: String?
 
     var body: some View {
-        Card {
-            HStack(spacing: RK.space.s12) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Open the request panel").type(RK.type.ui).foregroundStyle(RK.color.ink)
-                    Text("Works in every app.").type(RK.component.helpText).foregroundStyle(RK.color.inkMuted)
-                }
-                Spacer(minLength: 0)
-                ShortcutRecorder(shortcut: model.settings.shortcut, taken: model.settings.talk) { new in model.change { $0.shortcut = new } }
-            }
-            if model.shortcutTaken {
-                Callout(
-                    kind: .notice, title: "Another app uses that shortcut", text: "Choose a different one here.")
-            }
-        }
-        Card {
-            HStack(spacing: RK.space.s12) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Hold to speak").type(RK.type.ui).foregroundStyle(RK.color.ink)
-                    Text("Let go to send. Press Escape to discard.")
-                        .type(RK.component.helpText).foregroundStyle(RK.color.inkMuted)
-                }
-                Spacer(minLength: 0)
-                ShortcutRecorder(shortcut: model.settings.talk, taken: model.settings.shortcut) { new in model.change { $0.talk = new } }
-            }
-            if model.talkTaken {
-                Callout(
-                    kind: .notice, title: "Another app uses that shortcut", text: "Choose a different one here.")
-            }
-        }
+        Note("Keep these, or choose ones that you don't use for anything else.")
+        ShortcutCard(
+            model: model, title: "Open the request panel", help: "Works in every app.", shortcut: model.settings.shortcut,
+            other: (model.settings.talk, "It already is your shortcut for speaking."), isTaken: model.shortcutTaken
+        ) { new in model.change { $0.shortcut = new } }
+        ShortcutCard(
+            model: model, title: "Hold to speak", help: "Let go to send. Press Escape to discard.", shortcut: model.settings.talk,
+            other: (model.settings.shortcut, "It already opens the request panel."), isTaken: model.talkTaken, canBeAlone: true
+        ) { new in model.change { $0.talk = new } }
         Card {
             HStack(spacing: RK.space.s12) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -270,38 +250,96 @@ struct ShortcutsSection: View {
     }
 }
 
-/// Shows a shortcut; pressed, it takes the next key combination.
-struct ShortcutRecorder: View {
+/// A shortcut with its Change button, which takes the next key combination, and what is wrong with it.
+struct ShortcutCard: View {
+    let model: Model
+    let title: String
+    let help: String
     let shortcut: Shortcut
-    /// ClickWing's other one.
-    let taken: Shortcut
+    /// ClickWing's other one, and why it cannot be chosen here.
+    let other: (shortcut: Shortcut, why: String)
+    let isTaken: Bool
+    /// One modifier key on the right will do.
+    var canBeAlone = false
+    /// Another only in a test.
+    var onThisMac: [Shortcut]?
     let save: (Shortcut) -> Void
     @State private var listener: Any?
+    @State private var refused: String?
 
     var body: some View {
-        Button { listener == nil ? listen() : stop() } label: {
-            Text(listener == nil ? shortcut.label : "Press the keys").type(RK.type.code)
+        Card {
+            HStack(spacing: RK.space.s12) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).type(RK.type.ui).foregroundStyle(RK.color.ink)
+                    Text(listener == nil ? help : prompt).type(RK.component.helpText).foregroundStyle(RK.color.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if listener == nil {
+                    Text(shortcut.label).type(RK.type.code).foregroundStyle(RK.color.inkSecondary)
+                        .accessibilityLabel("Shortcut, \(shortcut.label)")
+                }
+                Button(listener == nil ? "Change" : "Cancel") { listener == nil ? listen() : stop() }
+                    .buttonStyle(.rkSecondary)
+                    .accessibilityLabel(listener == nil ? "Change the shortcut: \(title)" : "Keep the old shortcut")
+            }
+            if let refused {
+                Callout(kind: .notice, title: "Choose another one", text: refused)
+            } else if isTaken {
+                Callout(kind: .notice, title: "Another app uses that shortcut", text: "Choose a different one here.")
+            } else if let clash = SystemShortcuts.clash(with: shortcut, on: onThisMac ?? SystemShortcuts.enabled()) {
+                Callout(kind: .notice, title: "macOS uses \(shortcut.label) too", text: Self.why(clash))
+            }
         }
-        .buttonStyle(.rkSecondary)
-        .accessibilityLabel(listener == nil ? "Shortcut, \(shortcut.label)" : "Press the new shortcut")
-        .accessibilityHint("Changes the shortcut")
         .onDisappear(perform: stop)
     }
 
+    private var prompt: String {
+        canBeAlone
+            ? "Press the new keys, or only the Option, Command or Control key on the right." : "Press the new keys. Escape keeps the old ones."
+    }
+
+    static func why(_ clash: SystemShortcuts.Clash) -> String {
+        let what = clash.name.map { "It is the shortcut for “\($0)”" } ?? "It is one of macOS's own shortcuts"
+        let off = ". That one is off on this Mac now, but can come on when you add a keyboard language"
+        return what + (clash.isOn ? "" : off)
+            + ". Choose another one here, or change macOS's in System Settings, under Keyboard, Keyboard Shortcuts."
+    }
+
     private func listen() {
-        listener = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if let new = Shortcut(event), new != .stop, new != taken {
-                save(new)
+        refused = nil
+        model.choosingShortcut = true
+        // A modifier key on the right counts once it comes up again with nothing pressed in between.
+        var alone: Shortcut?
+        listener = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
+            if event.type == .flagsChanged {
+                if let chosen = alone, event.modifierFlags.isDisjoint(with: [.option, .command, .control, .shift]) {
+                    choose(chosen)
+                } else {
+                    alone = canBeAlone ? Shortcut(aloneIn: event) : nil
+                }
+                return event
+            }
+            alone = nil
+            if event.keyCode == kVK_Escape, Shortcut(event) == nil {
                 stop()
-            } else if event.keyCode == kVK_Escape {
-                stop()
+            } else if let new = Shortcut(event) {
+                choose(new)
             }
             return nil
         }
     }
 
+    private func choose(_ new: Shortcut) {
+        stop()
+        refused = new == .stop ? "It stops ClickWing." : new == other.shortcut ? other.why : nil
+        if refused == nil { save(new) }
+    }
+
     private func stop() {
         if let listener { NSEvent.removeMonitor(listener) }
+        if listener != nil { model.choosingShortcut = false }
         listener = nil
     }
 }

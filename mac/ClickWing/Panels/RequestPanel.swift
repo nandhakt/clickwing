@@ -126,7 +126,7 @@ struct HearingBlock: View {
             Text(verbatim: !heard.isEmpty ? heard : model.microphoneOpen ? "Speak now" : "One moment").type(RK.type.body)
                 .foregroundStyle(heard.isEmpty ? RK.color.inkMuted : RK.color.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(model.working ? "Say “stop” to end the request." : "Let go of the keys to send. Press Escape to discard.")
+            Text(model.working ? "Say “stop” to end the request." : "Let go to send. Press Escape to discard.")
                 .type(RK.type.label).foregroundStyle(RK.color.inkMuted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

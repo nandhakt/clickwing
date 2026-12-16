@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKey: HotKey?
     private var stopKey: HotKey?
     private var talkKey: HotKey?
+    private var heldKey: HeldKey?
     /// Escape while the talk shortcut is held, and after it.
     private var discardKeys: [HotKey] = []
     private var talk: PushToTalk?
@@ -55,6 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             talk.discard()
         }
         talkKey = HotKey(3, released: talk.release, talk.press)
+        heldKey = HeldKey(
+            down: { [weak model] in if model?.working == true { model?.core.personInput(input: .key) } },
+            pressed: talk.press, released: talk.release, spoiled: talk.discard)
         discardKeys = [4, 5].map { HotKey($0, talk.discard) }
         talk.changed = { [weak self] in self?.listening($0) }
         self.talk = talk
@@ -100,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if on {
             openedToListen = !panel.isVisible
             panel.show(takingKeys: false)
-            let held = model.settings.talk.modifiers
+            let held = model.settings.talk.held
             for (key, modifiers) in zip(discardKeys, [0, held]) {
                 _ = key.register(Shortcut(key: Shortcut.stop.key, modifiers: modifiers))
             }
@@ -123,8 +127,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func listen() {
         guard let model else { return }
+        hotKey?.unregister()
+        talkKey?.unregister()
+        heldKey?.use(nil)
+        if model.choosingShortcut { return }
+        let talk = model.settings.talk
         model.shortcutTaken = hotKey?.register(model.settings.shortcut) == false
-        model.talkTaken = talkKey?.register(model.settings.talk) == false
+        if talk.isAlone { heldKey?.use(talk) }
+        model.talkTaken = !talk.isAlone && talkKey?.register(talk) == false
     }
 
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {

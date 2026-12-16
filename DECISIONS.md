@@ -377,7 +377,7 @@ The maintainer replaced D18's app list (Safari, Chrome) with one rule. The spec'
 
 `mac/ClickWing/App/PushToTalk.swift` (holding, releasing, discarding) and `Dictation.swift` (the microphone and Apple's speech model).
 
-- **The shortcut is Control + Shift + Space,** a placeholder like the panel's, and can be changed. It is registered with macOS, which reports the press and the release, so push-to-talk needs no permission but the microphone. Neither of ClickWing's two shortcuts can be set to the other.
+- **The shortcut was Control + Shift + Space** when this was first checked. D29 changed it.
 - **The microphone is open only while the keys are held,** and 100 ms after, or the last word is cut off. If macOS never reports the release, listening ends after 60 seconds and nothing is sent. The spec says both now.
 - **Escape belongs to ClickWing while it listens,** alone and with the talk shortcut's own modifiers, which are still held down when the person presses it. It discards until the moment the request is sent, so also in the short time after the release.
 - **"Stop" acts before the release** while a turn runs. A word heard wrongly then costs a stopped turn, which is the safe mistake. Any other words during a turn are not sent, and the panel says so. "Stop" and "cancel" are English only until M20.
@@ -385,3 +385,16 @@ The maintainer replaced D18's app list (Safari, Chrome) with one rule. The spec'
 - **The microphone is read with `AVCaptureSession`,** not `AVAudioEngine` as the spec had it. On the build Mac, whose only microphone is a Bluetooth one, the engine gave no sound: such a microphone changes its rate when it is opened, and the engine stops at that. The capture session gives each microphone's own format, which is converted for the speech model. The panel says "Speak now" only when sound arrives, and letting go before that says so.
 - **Apple's analyzer never finishes if it got no sound,** as after a tap on the keys. It is closed without being asked then, and cut off if it takes over 5 seconds.
 - **Checks:** unit tests with a made-up microphone cover AT-05, the spoken stop, the reasons for sending nothing and the time limit. One test has the Mac speak a sentence into memory and reads it back through Apple's model: the text was ready 270 ms after the last sound. It skips itself where the model is not installed, so CI does not run it. The real microphone, keys and voice are `make panel-check`, words `speak` and `voice`. On the build Mac, with the maintainer's voice and a Bluetooth microphone: a spoken request ran, one discarded with Escape sent nothing, and "stop" ended a turn after 10 steps with none later than 200 ms. A built-in or wired microphone was not tried.
+
+## D29. The default shortcuts, and warnings about macOS's own (2026-12-16)
+
+`mac/ClickWing/App/HeldKey.swift` and `SystemShortcuts.swift`. Asked for by the maintainer when M17 was accepted.
+
+- **Push-to-talk is the right Option key, held alone.** macOS has no hotkey for one modifier key, so a listen-only tap sees it, under the Accessibility grant that ClickWing needs anyway. Between uses that tap gets modifier keys only. A second tap, for other keys and clicks, is open only while the key is down, and any of them means the key is used for something else.
+- **The microphone opens after a quarter of a second.** Right Option also types characters such as é. Without the wait, each of those would open the microphone, and a Bluetooth headset would drop to call quality each time.
+- **It counts as the person's input during a turn,** so it stops a step that types in an app brought forward: Option held down could change what the driver types.
+- **The panel opens with Option + Shift + Space.** Control + Option + Space is macOS's "Select next source in Input menu". Control + Shift + Space is macOS's too, for trackpad handwriting. Option + Space is free, but other assistants and launchers use it.
+- **The warning reads macOS's live list** (`CopySymbolicHotKeys`), so it follows what the person changed in System Settings. That list has no names; the common ones are in a table, checked against System Settings' own, and any other is called one of macOS's own shortcuts. The two for switching input source are off until a second keyboard language is added, so they are warned about even while off.
+- **A clash is a warning and not a refusal.** Only ClickWing's own other shortcuts are refused. While a new one is being chosen the old ones are off.
+- **Saved settings keep their shortcuts,** the old defaults included. No build was released with them.
+- **Checks:** unit tests cover the key held, tapped, used for typing and pressed by another program, the choice of a key, and the names. AT-05 and the spoken stop have to be run again with the new key. The build Mac is a Mac mini, which has no built-in microphone.

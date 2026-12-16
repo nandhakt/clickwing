@@ -105,7 +105,7 @@ struct ModelTests {
     }
 
     @Test func aShortcutNeedsAModifierAndReadsAsItsKeys() {
-        #expect(defaultSettings().shortcut.label == "⌃ ⌥ Space")
+        #expect(defaultSettings().shortcut.label == "⌥ ⇧ Space")
         func press(_ flags: NSEvent.ModifierFlags) -> Shortcut? {
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
