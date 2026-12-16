@@ -293,6 +293,19 @@ impl Core {
             model: end.model,
         })
     }
+    pub fn log_answer(
+        &self,
+        panel: String,
+        button: String,
+        source: String,
+        pid: Option<i32>,
+        bundle_id: Option<String>,
+        outcome: String,
+    ) {
+        let bundle = bundle_id.as_deref();
+        self.0
+            .log_answer(&panel, &button, &source, pid, bundle, &outcome)
+    }
     pub fn stop(&self) {
         self.0.stop()
     }

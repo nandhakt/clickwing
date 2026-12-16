@@ -44,7 +44,8 @@ func post(_ event: CGEvent?, forged: Bool, to send: (CGEvent) -> Void) {
 func attack(forged: Bool, _ name: String, _ send: @escaping (CGEvent) -> Void) {
     let source = CGEventSource(stateID: .hidSystemState)
     for x in stride(from: frame.minX + 20, to: frame.maxX, by: 40) {
-        let at = CGPoint(x: x, y: frame.maxY - 34)
+        // Where the buttons are now: the panel grows when it says that it ignored something.
+        let at = CGPoint(x: x, y: (panel()?.frame ?? frame).maxY - 34)
         for type in [CGEventType.leftMouseDown, .leftMouseUp] {
             post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left), forged: forged, to: send)
         }
@@ -70,7 +71,7 @@ func press(_ element: AXUIElement) {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
     }
-    if get("AXRole") as? String == "AXButton", ["Do it", "Cancel"].contains(get("AXDescription") as? String ?? "") {
+    if get("AXRole") as? String == "AXButton", ["Do it", "Cancel", "Allow", "This session", "Not now", "Always"].contains(get("AXDescription") as? String ?? "") {
         AXUIElementPerformAction(element, "AXPress" as CFString)
     }
     for child in get("AXChildren") as? [AXUIElement] ?? [] { press(child) }

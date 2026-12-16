@@ -1,7 +1,8 @@
 //! The logs (spec: Privacy and data handling). Private files, one JSON line each.
 //!
 //! The action log holds one line for each gate decision: time, turn, engine, app bundle ID,
-//! step type, tier, rule, decision. Never a label, typed text or screen content (rule 3).
+//! step type, tier, rule, decision; and one for each answer to a trusted panel, with where it
+//! came from. Never a label, typed text or screen content (rule 3).
 
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
@@ -14,7 +15,7 @@ const MAX_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Where the action log goes, and what each line says about the turn.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ActionLog {
     /// None writes nothing: the scripted shell's runs.
     pub path: Option<PathBuf>,
@@ -45,7 +46,8 @@ pub(crate) fn append_private(path: &Path, line: &str) -> io::Result<()> {
         .append(true)
         .mode(0o600)
         .open(path)?;
-    writeln!(f, "{line}")
+    // In one write: the app's main thread and the turn's write to the same file.
+    f.write_all(format!("{line}\n").as_bytes())
 }
 
 /// Starts a new log when this one is too big or a week old; the last one is kept beside it.

@@ -17,6 +17,9 @@ class TrustedPanel: NSPanel {
         fileprivate(set) var left: Int?
         /// Another program tried to answer.
         fileprivate(set) var ignored = false
+        /// Where the buttons are, from the top left: which one a refused click was for.
+        @ObservationIgnored fileprivate var buttons: [Asking.Decision: CGRect] = [:]
+        @ObservationIgnored fileprivate var refused = 0
 
         init(ready: Bool = false, left: Int? = nil, ignored: Bool = false) {
             (self.ready, self.left, self.ignored) = (ready, left, ignored)
@@ -51,8 +54,10 @@ class TrustedPanel: NSPanel {
 
     /// Whether an event came from a keyboard, mouse or trackpad: macOS writes the process that
     /// posted an event into it, and there is none for real input.
-    static func isHardware(_ event: NSEvent) -> Bool {
-        event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == 0
+    static func isHardware(_ event: NSEvent) -> Bool { source(event) == 0 }
+
+    private static func source(_ event: NSEvent) -> pid_t? {
+        event.cgEvent.map { pid_t(truncatingIfNeeded: $0.getIntegerValueField(.eventSourceUnixProcessID)) }
     }
 
     private static let input: NSEvent.EventTypeMask = [
@@ -77,6 +82,7 @@ class TrustedPanel: NSPanel {
     private func checked(_ event: NSEvent, _ handle: () -> Void) {
         guard Self.isHardware(event) else {
             if [.leftMouseDown, .keyDown].contains(event.type) { status.ignored = true }
+            if let meant = meant(by: event) { refuse(meant, .process(Self.source(event))) }
             return
         }
         let outer = fromPerson
@@ -86,19 +92,42 @@ class TrustedPanel: NSPanel {
     }
 
     private func answered(by event: NSEvent) -> Bool {
-        let held = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        switch (Int(event.keyCode), held) {
-        case (kVK_Escape, []): choose(.no)
+        guard let decision = Self.key(event) else { return false }
         // A key held down from before is not an answer.
-        case (kVK_Return, .command), (kVK_ANSI_KeypadEnter, .command): if !event.isARepeat { choose(.once) }
-        default: return false
-        }
+        if decision == .no || !event.isARepeat { choose(decision) }
         return true
+    }
+
+    private static func key(_ event: NSEvent) -> Asking.Decision? {
+        let held = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        return switch (Int(event.keyCode), held) {
+        case (kVK_Escape, []): .no
+        case (kVK_Return, .command), (kVK_ANSI_KeypadEnter, .command): .once
+        default: nil
+        }
+    }
+
+    /// The button that a key or a click is for.
+    private func meant(by event: NSEvent) -> Asking.Decision? {
+        switch event.type {
+        case .keyDown: return Self.key(event)
+        case .leftMouseDown:
+            let at = CGPoint(x: event.locationInWindow.x, y: frame.height - event.locationInWindow.y)
+            return status.buttons.first { $0.value.contains(at) }?.key
+        default: return nil
+        }
+    }
+
+    private func refuse(_ decision: Asking.Decision, _ source: Asking.Source) {
+        status.refused += 1
+        if status.refused <= 100 { model.logAnswer(decision, from: source, .refused) }
     }
 
     /// The only way to an answer, for the keys and for the buttons.
     private func choose(_ decision: Asking.Decision) {
-        guard fromPerson, decision == .no || status.ready else { return }
+        guard fromPerson else { return refuse(decision, .accessibility) }
+        guard decision == .no || status.ready else { return model.logAnswer(decision, from: .hardware, .tooSoon) }
+        model.logAnswer(decision, from: .hardware, .answered)
         model.decide(decision)
     }
 
@@ -136,7 +165,10 @@ class TrustedPanel: NSPanel {
         guard case .confirm = model.asking?.what else { return }
         let left = Int((patience - passed).rounded(.up))
         if status.left != left { status.left = left }
-        if left <= 0 { model.decide(.no) }
+        if left <= 0 {
+            model.logAnswer(.no, from: .timer, .answered)
+            model.decide(.no)
+        }
     }
 
     /// On the display the target is on, beside the target and not over it.
@@ -295,6 +327,7 @@ struct TrustedView: View {
         }
         .buttonStyle(RKButtonStyle(kind: decision == .once ? .primary : .secondary, large: true))
         .disabled(decision != .no && !status.ready)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { status.buttons[decision] = $0 }
         .accessibilityLabel(name)
         .accessibilityHint(decision == .once ? "Press Command Return" : decision == .no ? "Press Escape" : "")
     }

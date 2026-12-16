@@ -5,11 +5,12 @@ use crate::bridge_server::{BridgeServer, PeerCheck, TOKEN, new_token};
 use crate::engines::api::{self, Api, ApiConfig, ApiEngine, Key};
 use crate::engines::claude_code::{self, ClaudeCode, Config};
 use crate::engines::{Engine, EngineError, Status, TurnEnd, keys};
-use crate::log;
+use crate::log::{self, ActionLog};
 use crate::policy::{self, SELF_BUNDLE_ID};
 use crate::session::{Session, Shell};
 use crate::settings::{self, AppSettings, EngineId, Loaded, Mode};
 use crate::tools::SessionTools;
+use serde_json::json;
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
@@ -43,6 +44,8 @@ pub struct App<S: Shell + Clone + Send + 'static> {
     stop: Arc<AtomicBool>,
     /// The apps allowed with "This session": until ClickWing quits, whatever engine runs.
     granted: Arc<Mutex<Vec<(String, String)>>>,
+    /// The running turn's log, for what the app itself reports: the session is busy meanwhile.
+    log: Mutex<ActionLog>,
 }
 
 /// The engine in use and its session: one conversation, kept until the engine changes or rests.
@@ -90,6 +93,7 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
             live: Mutex::new(None),
             stop: Arc::default(),
             granted: Arc::default(),
+            log: Mutex::default(),
         })
     }
 
@@ -170,6 +174,7 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
             s.settings.allowed.extend(lock(&self.granted).clone());
             s.dry_run = settings.mode == Mode::DryRun;
             s.begin_turn();
+            *lock(&self.log) = s.log.clone();
         }
         let end = l.engine.send_turn(text);
         lock(&l.session).end_turn();
@@ -178,6 +183,22 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
             EngineError::Failed(why) => why,
             EngineError::Conformance(why) => format!("This engine is off: {why}"),
         })
+    }
+
+    /// One line for an answer to a trusted panel, or an attempt at one: which panel and button,
+    /// `hardware`, `process` (with its process and bundle IDs), `accessibility`, `timer` or
+    /// `stop`, and whether it was `answered`, `refused` or `too_soon`. Never what it showed.
+    pub fn log_answer(
+        &self,
+        panel: &str,
+        button: &str,
+        source: &str,
+        pid: Option<i32>,
+        bundle_id: Option<&str>,
+        outcome: &str,
+    ) {
+        lock(&self.log).write(json!({ "event": "panel_answer", "panel": panel, "button": button,
+            "source": source, "source_pid": pid, "source_bundle_id": bundle_id, "outcome": outcome }));
     }
 
     /// Stops the turn. Never waits: the gate refuses the next step, and the engine ends.

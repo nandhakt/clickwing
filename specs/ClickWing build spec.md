@@ -220,7 +220,7 @@ When bringing forward:
 - The gate writes its sentence from target facts: "Click button Send in Mail, window Re: Q4 invoice". Text to be typed, an option to be chosen and the exact terminal line are shown in full in a box of their own under it. Invisible and text-direction characters are shown by their code (`⟨U+202E⟩`), so the text cannot look like something else.
 - The model's stated reason appears smaller, under the label "Model says".
 - The real target is outlined on the overlay.
-- Do it is Command + Return or a click; Cancel is Escape or a click. Only hardware events count: events whose source process ID is not zero are ignored, and so is a press through the accessibility API, which comes with no event. VoiceOver users answer with the keys. The panel says when it has ignored something.
+- Do it is Command + Return or a click; Cancel is Escape or a click. Only hardware events count: events whose source process ID is not zero are ignored, and so is a press through the accessibility API, which comes with no event. VoiceOver users answer with the keys. The panel says when it has ignored something, and the action log says who answered or tried to (Privacy and data handling).
 - Do it, and every other answer that allows something, works half a second after the panel appears, so that a key or click already on its way does not answer it. Cancel works at once.
 - After 30 seconds without an answer the action is cancelled. The panel counts them down. The consent and bring-forward panels wait until they are answered or the turn is stopped.
 - While it is open the action queue is frozen.
@@ -709,7 +709,7 @@ ClickWing keeps no screen content after a turn ends and never stores audio or tr
 
 Rules:
 
-- **Action log.** One line per gate decision: time, turn ID, engine, app bundle ID, step type, tier, rule ID, decision. No labels, typed text or screen content, and no setting that adds them. Mode 0600, rotated at 7 days or 10 MB, with a Clear logs button.
+- **Action log.** One line per gate decision: time, turn ID, engine, app bundle ID, step type, tier, rule ID, decision. One line for each answer to a consent, bring-forward or confirmation panel, and each attempt at one: time, turn ID, engine, which panel, which button, where it came from (hardware, another process with its process ID and bundle ID, the accessibility API, the panel's own timer, or Stop) and whether it counted. At most 100 refused attempts are written for one panel, so that another program cannot push the rest of the log out. No labels, typed text or screen content, and no setting that adds them. Mode 0600, rotated at 7 days or 10 MB, with a Clear logs button.
 - **Latency log.** Timings and counts only.
 - **Harness side.** Claude Code runs with session saving off. The phase 5 audit lists any files it still writes, and the README repeats that list.
 - **Driver side.** The driver's ref maps are the one place screen content touches the disk. They sit in `run/driver/` (mode 0700, files 0600) and are deleted after every turn, at quit and at launch.

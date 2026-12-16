@@ -100,12 +100,14 @@ struct TrustedPanelTests {
             try click("Do it", in: panel)
         }
         #expect(told2 == true)
+        #expect(core.answers == ["confirm do_it hardware 0 too_soon"] + Array(repeating: "confirm do_it hardware 0 answered", count: 2))
     }
 
     @Test func escapeAndCancelDeclineAtOnce() async throws {
         #expect(try await ask(Self.confirm) { panel, _ in panel.sendEvent(Self.key(kVK_Escape)) } == false)
         #expect(try await ask(Self.confirm) { panel, _ in try click("Cancel", in: panel) } == false)
         #expect(try await ask(Self.confirm) { _, model in model.stop() } == false)
+        #expect(core.answers == ["hardware 0", "hardware 0", "stop"].map { "confirm cancel \($0) answered" })
     }
 
     /// AT-08, as far as it goes without posting an event: what another program posts carries its
@@ -123,7 +125,15 @@ struct TrustedPanelTests {
             _ = doIt.accessibilityPerformPress?()
             try await Task.sleep(for: .milliseconds(100))
             #expect(model.asking != nil, "pressed through the accessibility API")
+            // Who tried is on record, by process and bundle ID, and how often, up to a limit.
+            #expect(core.answers == ["do_it", "cancel", "do_it", "cancel"].map { "confirm \($0) process 4242 refused" }
+                + ["confirm do_it accessibility refused"])
+            panel.sendEvent(Self.key(kVK_Escape, from: Int64(getpid())))
+            #expect(core.answers.last == "confirm cancel process \(getpid()) \(Bundle.main.bundleIdentifier!) refused")
+            for _ in 0..<200 { panel.sendEvent(Self.key(kVK_Escape, from: 4242)) }
+            #expect(core.answers.count == 100)
             panel.sendEvent(Self.key(kVK_Escape))
+            #expect(core.answers.last == "confirm cancel hardware 0 answered")
         }
         #expect(told3 == false)
     }
@@ -139,6 +149,7 @@ struct TrustedPanelTests {
             }
         }
         #expect(try await answer("Not now") == .notNow)
+        #expect(core.answers == ["consent not_now hardware 0 answered"])
         #expect(try await answer("This session") == .session)
         #expect(core.saved.allowed.isEmpty)
         #expect(try await answer("Always") == .always)
@@ -163,6 +174,7 @@ struct TrustedPanelTests {
             panel.patience = 1
             try await wait("it cancels itself") { model.asking == nil }
         }
+        #expect(core.answers == ["confirm cancel timer answered"])
         #expect(told5 == false)
         let told6 = try await ask({ $0.allowForward(app: "Finder") }) { panel, model in
             panel.patience = 0

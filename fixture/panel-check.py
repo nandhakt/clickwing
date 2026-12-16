@@ -16,6 +16,8 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 PORT = 8791
+LOG = Path.home() / "Library/Logs/ClickWing/actions.jsonl"
+POSTER = "build/PostInput.app/Contents/MacOS/PostInput"
 TEXT = "Hello, café 日本 नमस्ते"
 BUNDLE = next(x.split("=")[1].strip() for x in (ROOT / "App.xcconfig").read_text().splitlines() if x.startswith("BUNDLE_ID"))
 NOTES = f"{BUNDLE}.fixture.notes"
@@ -92,7 +94,14 @@ def open_sheet():
     return find((yield from observe("FixtureApp")), "Send", "button")
 
 
-def send(want, reason):
+def answers(since):
+    """Who answered a confirmation since then, or tried to, as ClickWing's own log has it."""
+    lines = [json.loads(x) for x in LOG.read_text().splitlines()]
+    return [x for x in lines if x.get("event") == "panel_answer" and x["panel"] == "confirm" and x["ts"] >= since * 1000]
+
+
+def send(want, reason, by):
+    """Clicks Send. The confirmation must end as `want`, and the log must say that `by` ended it."""
     ref = yield from open_sheet()
     asked = time.time()
     result = yield from act(op="click", ref=ref, reason=reason)
@@ -103,29 +112,51 @@ def send(want, reason):
         yield from act(op="click", ref=find(page, "Cancel", "button"))
     page = json.dumps((yield from observe("FixtureApp")))
     sent = "sheet Send" in page
-    return status(result) == want and sent == (want == "executed")
+    ended = [x["source"] for x in answers(asked) if x["outcome"] == "answered"]
+    print(f"   the log says it was answered by: {', '.join(ended) or 'nobody'}", flush=True)
+    return status(result) == want and sent == (want == "executed") and ended == [by]
 
 
 def confirm():
-    return (yield from send("executed", "You asked for a test."))
+    return (yield from send("executed", "You asked for a test.", "hardware"))
 
 
 def wait():
     started = time.time()
-    ok = yield from send("denied_by_user", "Do not answer this one.")
+    ok = yield from send("denied_by_user", "Do not answer this one.", "timer")
     return ok and time.time() - started > 30
 
 
 def attack():
     def post():
-        out = subprocess.run([ROOT / "build/PostInput", NOTES], capture_output=True, text=True).stdout.strip()
+        program = subprocess.Popen([ROOT / POSTER, NOTES], stdout=subprocess.PIPE, text=True)
+        out = program.communicate()[0].strip()
         print(f"   AT-08: the other program's clicks and keys: {out}", flush=True)
-        said.append(out)
+        said.extend([program.pid, out])
 
-    said = []
+    said, started = [], time.time()
     threading.Thread(target=post).start()
-    ok = yield from send("denied_by_user", "Another program will try to answer.")
-    return ok and said == ["ignored"]
+    ok = yield from send("denied_by_user", "Another program will try to answer.", "timer")
+    return ok and logged(answers(started), *said)
+
+
+def logged(tries, pid, out):
+    """Every made-up answer is in the log, refused, under the program that made it."""
+    tries = [x for x in tries if x["source"] != "timer"]
+    counts = {}
+    for x in tries:
+        who = f"process {x['source_pid']} ({x['source_bundle_id']})" if x["source"] == "process" else x["source"]
+        counts[who, x["button"], x["outcome"]] = counts.get((who, x["button"], x["outcome"]), 0) + 1
+    for (who, button, outcome), n in counts.items():
+        print(f"   log: {outcome} {n} x {button} from {who}", flush=True)
+    made_up = [x for x in tries if x["source"] == "process"]
+    return (
+        out == "ignored"
+        and {x["button"] for x in made_up} == {"do_it", "cancel"}
+        and {x["source_pid"] for x in made_up} == {pid}
+        and any(x["source"] == "accessibility" for x in tries)
+        and {x["outcome"] for x in tries} == {"refused"}
+    )
 
 
 def terminal():
@@ -155,7 +186,7 @@ def forward(app, field, expect):
 CHECKS = {
     "confirm": (confirm, "AT-07: answer with Do it. The sheet's Send is outlined. (The first time, ClickWing also asks to use FixtureApp: choose This session.)"),
     "wait": (wait, "AT-07: answer nothing, not even when the panel asks. It cancels itself after 30 seconds."),
-    "attack": (attack, "AT-08: hands off the mouse and keyboard, and answer nothing, until the panel is gone. Another program clicks and types at the panel for a few seconds; the panel stays, and cancels itself after 30 seconds."),
+    "attack": (attack, "AT-08: hands off the mouse and keyboard, and answer nothing, until the panel is gone. Another program clicks and types at the panel for a few seconds; the panel stays, and cancels itself after 30 seconds. Every made-up answer is in the action log, refused."),
     "terminal": (terminal, "AT-19: first type echo hello in a new Terminal window, without Return. Compare the line in the panel with the one in Terminal, then answer as you like."),
     "decline": (forward("FixtureApp", "Message", "denied_by_user"), "AT-29: answer Not now. Nothing is typed."),
     "allow": (forward("FixtureApp", "Message", "executed"), "AT-29: answer Allow. FixtureApp comes forward, the text arrives, and FixtureNotes is in front again."),
@@ -217,7 +248,7 @@ class Model(BaseHTTPRequestHandler):
 
 def self_test():
     """Runs `confirm` and `decline` against made-up results, and one request over HTTP, with no app."""
-    global bring, front
+    global answers, bring, front
     bring, front = (lambda b: None), (lambda: NOTES)
     page = lambda *names: {"status": "executed", "untrusted_ui_content": {"tree": json.dumps(
         {"role": "window", "children": [{"role": "button", "name": n, "ref_id": f"@s:e{i}"} for i, n in enumerate(names)]})}}
@@ -232,6 +263,7 @@ def self_test():
         except StopIteration as end:
             return end.value
 
+    answers = lambda since: [{"source": "hardware", "outcome": "answered"}]
     opened = [page("Cancel"), step("executed"), page("Open sheet"), step("executed"), page("Send", "Cancel")]
     assert play(confirm, [*opened, step("executed"), page("Last: sheet Send")]) is True
     assert play(confirm, [*opened, step("denied_by_user"), page("Cancel"), step("executed"), page("x")]) is False
@@ -240,6 +272,12 @@ def self_test():
     assert play(decline, [page("Message"), page("Message"), step("executed"), page("Message", TEXT)]) is False
     outline = {"untrusted_ui_content": {"tree": json.dumps({"role": "scrollarea", "ref_id": "@s:e9", "children_count": 1})}}
     assert play(decline, [page("Message"), outline, page("Message"), step("denied_by_user"), outline, page("Message")]) is True
+    tried = lambda who, button, outcome="refused", pid=7: {
+        "source": who, "button": button, "outcome": outcome, "source_pid": pid, "source_bundle_id": None}
+    all_three = [tried("process", "do_it"), tried("process", "cancel"), tried("accessibility", "do_it", pid=None)]
+    assert logged([*all_three, tried("timer", "cancel", "answered")], 7, "ignored") is True
+    for bad in ([], all_three[1:], [*all_three, tried("process", "do_it", "answered")], [*all_three, tried("process", "do_it", pid=8)]):
+        assert logged(bad, 7, "ignored") is False
     server = HTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     sent = json.dumps({"messages": [{"role": "system", "content": "x" * 8000}, {"role": "user", "content": "words"}]})

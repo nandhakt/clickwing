@@ -28,6 +28,10 @@ final class FakeCore: CoreProtocol, @unchecked Sendable {
         during()
         return answer
     }
+    var answers: [String] = []
+    func logAnswer(panel: String, button: String, source: String, pid: Int32?, bundleId: String?, outcome: String) {
+        answers.append("\(panel) \(button) \(source)\(pid.map { " \($0)" } ?? "")\(bundleId.map { " \($0)" } ?? "") \(outcome)")
+    }
     func stop() { stops += 1 }
     func rest() {}
     func shutDown() {}

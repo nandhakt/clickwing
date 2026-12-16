@@ -36,6 +36,18 @@ enum Identity {
         return AppEntry(name: name.replacing(/\.app$/, with: ""), bundleId: id, teamId: team)
     }
 
+    /// The bundle ID of a running program, for the action log. Nil for one that is in no bundle.
+    static func bundleId(of pid: pid_t) -> String? {
+        if let app = NSRunningApplication(processIdentifier: pid) { return app.bundleIdentifier }
+        // A program with no windows is unknown to Launch Services: its own path says where it is.
+        var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = Int(proc_pidpath(pid, &path, UInt32(path.count)))
+        guard length > 0 else { return nil }
+        let folder = URL(filePath: String(decoding: path.prefix(length), as: UTF8.self)).deletingLastPathComponent()
+        guard folder.path.hasSuffix("/Contents/MacOS") else { return nil }
+        return Bundle(url: folder.deletingLastPathComponent().deletingLastPathComponent())?.bundleIdentifier
+    }
+
     static var ownTeam: String? { team(of: getpid()) }
 
     private static func installed(_ name: String) -> URL? {

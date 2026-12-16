@@ -58,6 +58,37 @@ fn an_engine_that_cannot_run_says_why_and_the_working_folder_is_emptied() {
         *lock(&app.settings) = settings.clone();
         app.run_turn("hello").unwrap_err()
     };
+    // The trusted panel's answers go to the action log from the app's own thread.
+    app.log_answer(
+        "confirm",
+        "do_it",
+        "process",
+        Some(7),
+        Some("a.b"),
+        "refused",
+    );
+    assert!(!dir.join("logs/actions.jsonl").exists(), "no turn yet");
+    lock(&app.log).path = Some(dir.join("logs/actions.jsonl"));
+    app.log_answer(
+        "confirm",
+        "do_it",
+        "process",
+        Some(7),
+        Some("a.b"),
+        "refused",
+    );
+    let line = fs::read_to_string(dir.join("logs/actions.jsonl")).unwrap();
+    for part in [
+        r#""panel":"confirm""#,
+        r#""button":"do_it""#,
+        r#""source_pid":7"#,
+        r#""source_bundle_id":"a.b""#,
+        r#""outcome":"refused""#,
+        r#""ts":"#,
+    ] {
+        assert!(line.contains(part), "{line}");
+    }
+
     let off = why(|s| s.engine = EngineId::LmStudio);
     assert!(off.contains("Local models are off"), "{off}");
     let model = why(|s| s.local_models = true);

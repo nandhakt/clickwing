@@ -109,6 +109,7 @@ final class Model {
         guard working else { return }
         stopping = true
         core.stop()
+        if asking != nil { logAnswer(.no, from: .stop, .answered) }
         overlay.clearModel()
         reply(nil)
         decide(.no)
@@ -148,6 +149,22 @@ final class Model {
         asking.reply.give(decision)
     }
 
+    /// Who answered the trusted panel, or tried to. One line in the action log.
+    func logAnswer(_ decision: Asking.Decision, from source: Asking.Source, _ outcome: Asking.Outcome) {
+        guard let what = asking?.what else { return }
+        let (name, pid): (String, pid_t?) = switch source {
+        case .hardware: ("hardware", 0)
+        case .process(let pid): ("process", pid)
+        case .accessibility: ("accessibility", nil)
+        case .timer: ("timer", nil)
+        case .stop: ("stop", nil)
+        }
+        let app = pid.flatMap { $0 > 0 ? Identity.bundleId(of: $0) : nil }
+        core.logAnswer(
+            panel: what.name, button: what.button(decision), source: name, pid: pid, bundleId: app,
+            outcome: outcome.rawValue)
+    }
+
     /// Adds an app to the allowed ones. False if that could not be saved.
     func allow(_ app: AppEntry) -> Bool {
         change { if !$0.allowed.contains(app) { $0.allowed.append(app) } }
@@ -167,9 +184,31 @@ struct Asking {
         case consent(app: String, bundleId: String)
         case forward(app: String)
         case confirm(Confirmation)
+
+        /// For the action log.
+        var name: String {
+            switch self {
+            case .consent: "consent"
+            case .forward: "forward"
+            case .confirm: "confirm"
+            }
+        }
+
+        func button(_ decision: Decision) -> String {
+            switch (self, decision) {
+            case (.confirm, .no): "cancel"
+            case (_, .no): "not_now"
+            case (_, .always): "always"
+            case (.consent, .once): "this_session"
+            case (.forward, .once): "allow"
+            case (.confirm, .once): "do_it"
+            }
+        }
     }
 
     enum Decision { case no, once, always }
+    enum Source { case hardware, process(pid_t?), accessibility, timer, stop }
+    enum Outcome: String { case answered, refused, tooSoon = "too_soon" }
 
     let what: What
     let reply: Reply<Decision>

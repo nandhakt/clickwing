@@ -59,7 +59,11 @@ panel-check: dev
 	id="$$(security find-identity -v -p codesigning | grep -F "\"$${name:-none}\"" | awk 'NR==1 {print $$2}')"; \
 	test -n "$$id" || { echo "ClickWing is signed ad hoc: name a signing identity in mac/Local.xcconfig"; exit 1; }; \
 	SIGN_ID="$$id" fixture/FixtureApp/build.sh
-	swiftc -swift-version 5 -target arm64-apple-macos26.0 fixture/PostInput/main.swift -o build/PostInput
+	mkdir -p build/PostInput.app/Contents/MacOS
+	plutil -create xml1 build/PostInput.app/Contents/Info.plist
+	plutil -insert CFBundleIdentifier -string "$$(awk -F' = ' '$$1=="BUNDLE_ID"{print $$2}' App.xcconfig).fixture.postinput" build/PostInput.app/Contents/Info.plist
+	plutil -insert CFBundleExecutable -string PostInput build/PostInput.app/Contents/Info.plist
+	swiftc -swift-version 5 -target arm64-apple-macos26.0 fixture/PostInput/main.swift -o build/PostInput.app/Contents/MacOS/PostInput
 	fixture/panel-check.py
 
 # AT-03 and AT-13 on a real engine, so never run by CI or by test-integration. By default the
