@@ -40,7 +40,7 @@ struct Radio: View {
                 Circle().fill(RK.color.onPrimary).frame(width: Metrics.radioDot, height: Metrics.radioDot)
             } else {
                 Circle().fill(RK.color.bg)
-                Circle().strokeBorder(RK.color.lineStrong, lineWidth: RK.component.choiceBorder)
+                Circle().strokeBorder(RK.color.lineControl, lineWidth: RK.component.choiceBorder)
             }
         }
         .frame(width: RK.component.choiceSize, height: RK.component.choiceSize)

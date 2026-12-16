@@ -79,6 +79,6 @@ struct TextBox: View {
     }
 
     private var border: Color {
-        wrong ? RK.color.dangerText : focused ? RK.color.link : RK.color.lineStrong
+        wrong ? RK.color.dangerText : focused ? RK.color.link : RK.color.lineControl
     }
 }

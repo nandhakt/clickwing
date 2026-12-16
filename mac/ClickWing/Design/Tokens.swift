@@ -12,6 +12,7 @@ enum RK {
         static let lineCard = Color("Tokens/line-card")
         static let lineRow = Color("Tokens/line-row")
         static let lineStrong = Color("Tokens/line-strong")
+        static let lineControl = Color("Tokens/line-control")
         static let ink = Color("Tokens/ink")
         static let inkSecondary = Color("Tokens/ink-secondary")
         static let inkMuted = Color("Tokens/ink-muted")

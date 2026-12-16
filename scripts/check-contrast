@@ -2,8 +2,9 @@
 """Contrast of every colour pair ClickWing's screens draw, light and dark, from tokens.json.
 
 Text needs 4.5:1, and an icon, outline or border that carries meaning needs 3:1
-(design/replacekit/DESIGN.md, section 8). Exempt, as in WCAG: disabled controls, and icons
-that only repeat the label beside them. A new screen adds its pairs here.
+(design/replacekit/DESIGN.md, section 8). Exempt, as in WCAG: disabled controls, icons that
+only repeat the label beside them, and the `line-strong` border of secondary buttons, cards and
+dividers, whose label or content identifies them. A new screen adds its pairs here.
 
 Usage: scripts/check-contrast [--all]   --all prints every pair, not only the failures.
 """
@@ -41,10 +42,9 @@ PAIRS = [
     ("link", "bg", SHAPE, "focus borders, rings and outlines"),
     ("link", "bg-subtle", SHAPE, "Settings: the tabs' focus border"),
     ("link", "block-secondary-top", SHAPE, "Settings: the selected tab's icon"),
-    ("line-strong", "bg", SHAPE, "fields, unselected radios, secondary buttons: the border"),
+    ("line-control", "bg", SHAPE, "fields, unselected radios: the border"),
+    ("line-control", "bg-subtle", SHAPE, "the same on a subtle ground"),
 ]
-# Under its least, reported to the maintainer, whose kit it is.
-KNOWN = {("line-strong", "bg")}
 
 
 def luminance(color):
@@ -64,11 +64,11 @@ bad = False
 for drawn, ground, least, where in PAIRS:
     for theme in ("light", "dark"):
         got = ratio(colors[drawn][theme], colors[ground][theme])
-        fails, known = got < least, (drawn, ground) in KNOWN
-        bad |= fails and not known
+        fails = got < least
+        bad |= fails
         if fails or "--all" in sys.argv:
-            note = "ok" if not fails else "known" if known else "TOO LOW"
+            note = "TOO LOW" if fails else "ok"
             print(f"{note:8}{got:5.2f} of {least}  {theme:6}{drawn} on {ground}: {where}")
 if not bad:
-    print("contrast: every pair the screens draw meets its least, but for those marked known")
+    print("contrast: every pair the screens draw meets its least")
 sys.exit(bad)

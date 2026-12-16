@@ -47,14 +47,14 @@ Build each as a SwiftUI view or style in `mac/ClickWing/Design/Components/`, wit
 - Use it for brand moments only: onboarding's last step and empty states. Never use it in the consent or confirmation panels.
 
 **FormField.**
-- Control: `field-height` (40), `radius-field`, `bg` with a `border-width` (1) `line-strong` border, `field-text` (14.5 medium) in `ink`, and the placeholder in `ink-muted`, light and dark. `ink-faint` is too pale for text that must be read.
+- Control: `field-height` (40), `radius-field`, `bg` with a `border-width` (1) `line-control` border, `field-text` (14.5 medium) in `ink`, and the placeholder in `ink-muted`, light and dark. `ink-faint` is too pale for text that must be read.
 - Label: above the control, `field-label` (13.5 semibold), no colon. Mark optional fields "Optional", not required ones.
 - Focus: a border in `primary` (`link` in dark mode) with a `focus-ring` (3) ring of the same colour at `focus-ring-opacity` (20%). Never remove it.
 - Errors: a `danger-text` border, and a `help-text` (12.5) line under the field saying how to fix it.
 - API keys are shown in `code`, masked.
 
 **Checkbox and Radio.** `choice-size` (18); the checkbox has `checkbox-radius` (5), the radio is round.
-- Unchecked: `bg` with a `choice-border` (1.5) border.
+- Unchecked: `bg` with a `choice-border` (1.5) `line-control` border.
 - Checked: the cube, a `block-top` face with a `block-side` border and a `choice-edge` (2) edge down-left, and a white check or dot.
 - Focus: a `choice-focus` (2) outline in `primary` (`link` in dark mode).
 - The label (`ui`) sits `choice-gap` (10) to the right; an optional description (`help-text`, `ink-muted`) sits under it; the whole row is clickable.
