@@ -138,7 +138,8 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
         "#!/bin/sh\ncase \"$1\" in\n\
          version) echo '{{\"ok\":true,\"data\":{{\"version\":\"{}\"}}}}' ;;\n\
          status) echo '{{\"ok\":true,\"data\":{{\"permissions\":{{\"accessibility\":{{\"state\":\"granted\"}}}}}}}}' ;;\n\
-         snapshot) echo '{{\"ok\":true,\"data\":{{\"snapshot_id\":\"s1\",\"window\":{{\"id\":\"w-1\",\"title\":\"Main\"}},\"complete\":true,\"tree\":{tree}}}}}' ;;\n\
+         snapshot) case \"$0$*\" in *skeleton*) ;; *) if [ -e \"$0.huge\" ]; then echo '{{\"ok\":false,\"error\":{{\"code\":\"TREE_TOO_LARGE\"}}}}'; exit 1; fi ;; esac\n\
+           echo '{{\"ok\":true,\"data\":{{\"snapshot_id\":\"s1\",\"window\":{{\"id\":\"w-1\",\"title\":\"Main\"}},\"complete\":true,\"tree\":{tree}}}}}' ;;\n\
          set-value) echo \"$@\" >> \"$0.calls\"\n\
            if [ -e \"$0.refuse\" ]; then echo '{{\"ok\":false,\"error\":{{\"code\":\"ACTION_FAILED\"}}}}'; exit 1; fi\n\
            if [ -e \"$0.mangle\" ]; then printf X > \"$0.value\"; elif [ ! -e \"$0.ignore\" ]; then cat > \"$0.value\"; fi\n\
@@ -858,6 +859,9 @@ fn the_fast_path_passes_the_gate_and_leaves_the_rest_to_the_engine() {
     assert_eq!(fast("click Send"), Some(("denied_by_user", 3)));
     assert!(s.turn.read_apps.contains(&"test.fixture".to_string()));
     assert_eq!(s.fast("click Nothing"), None);
+    // In a window too big to read whole, a second Save could be among what was left out.
+    fs::write(dir.join("stub.huge"), "").unwrap();
+    assert_eq!(s.fast("click save"), None);
     assert!(s.turn.read_apps.is_empty(), "no model has seen it");
     let asked = s.shell.asked.join("|");
     assert!(asked.contains("activate test.fixture") && asked.contains("Click button Send"));

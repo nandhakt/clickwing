@@ -263,6 +263,36 @@ fn the_model_reads_whole_trees_capped_by_a_skeleton_and_the_re_read_reads_contro
             "snapshot --app=FixtureApp --compact --include-bounds -i --root=@s1:e1",
         ]
     );
+    assert!(s.skeleton && !d.whole("FixtureApp").unwrap().skeleton);
+
+    // More than the driver can hold: the skeleton at once, for a read and for the re-read.
+    let huge = r#"{"ok":false,"error":{"code":"TREE_TOO_LARGE","message":"m","disposition":{"retry":"safe"}}}"#;
+    fs::write(
+        &d.bin,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\ncase \"$*\" in\n*--skeleton*) echo '{}' ;;\n*) echo '{huge}' ;;\nesac\n",
+            snap("Save")
+        ),
+    )
+    .unwrap();
+    fs::write(dir.join("stub.calls"), "").unwrap();
+    let s = d.whole("FixtureApp").unwrap();
+    assert!(s.skeleton && !s.complete);
+    assert!(d.verify("@s1:e1").is_ok());
+    let calls = fs::read_to_string(dir.join("stub.calls")).unwrap();
+    assert_eq!(calls.lines().count(), 4, "each tried once: {calls}");
+    // A scroll area's re-read never asks for what is below it.
+    let area = snap("Save").replace("button", "scrollarea");
+    let script = fs::read_to_string(&d.bin).unwrap();
+    fs::write(&d.bin, script.replace(&snap("Save"), &area)).unwrap();
+    assert!(d.verify("@s1:e1").is_err(), "no longer the button");
+    d.whole("FixtureApp").unwrap();
+    fs::write(dir.join("stub.calls"), "").unwrap();
+    assert!(d.verify("@s1:e1").is_ok());
+    let again = fs::read_to_string(dir.join("stub.calls")).unwrap();
+    let flags = "snapshot --app=FixtureApp --compact --include-bounds --skeleton";
+    assert_eq!(again, format!("{flags} --max-depth=2 --root=@s1:e1\n"));
+
     // The threshold, not the clock, decides: at 0 every read is slow and looks up the app.
     d.slow_after = 0;
     d.snapshot("FixtureApp", None).unwrap();

@@ -65,6 +65,8 @@ pub struct Snapshot {
     pub id: String,
     pub app: String,
     pub complete: bool,
+    /// Only the outline of the window, as the whole was too big.
+    pub skeleton: bool,
     /// Screen content: goes to the model as untrusted data, never to a log.
     pub tree: Value,
 }
@@ -258,7 +260,8 @@ impl Driver {
         self.read(app, root, MAX_TREE_TOKENS)
     }
 
-    /// The whole tree, however big: for the fast path, which shows it to no model.
+    /// The whole tree: for the fast path, which shows it to no model. The skeleton if it is more
+    /// than the driver itself can hold.
     pub fn whole(&mut self, app: &str) -> Result<Snapshot, DriverError> {
         self.read(app, None, usize::MAX)
     }
@@ -273,15 +276,19 @@ impl Driver {
             self.current(r)?;
         }
         let started = Instant::now();
-        let mut data = self.run(&snapshot_args(app, root, View::Full), None)?;
+        let (mut data, mut skeleton) = self.see(app, root, View::Full)?;
         let window = data["window"]["id"].as_str().unwrap_or("").to_string();
-        if tokens(&data["tree"]) > most {
+        if !skeleton && tokens(&data["tree"]) > most {
             data = self.run(&snapshot_args(app, root, View::Skeleton), None)?;
+            skeleton = true;
+        }
+        if skeleton {
             // The driver can call its skeleton complete; to the model it never is.
             data["complete"] = false.into();
         }
         let ms = started.elapsed().as_millis();
-        let (snap, facts) = read_snapshot(app, data)?;
+        let (mut snap, facts) = read_snapshot(app, data)?;
+        snap.skeleton = skeleton;
         if ms > self.slow_after {
             self.log_slow(app, count_nodes(&snap.tree), ms);
         }
@@ -299,6 +306,17 @@ impl Driver {
             }
         }
         Ok(snap)
+    }
+
+    /// A snapshot's data. A long web page in a busy window is more than the driver can hold
+    /// (1 MB of refs); then the skeleton, with true.
+    fn see(&self, app: &str, root: Option<&str>, view: View) -> Result<(Value, bool), DriverError> {
+        match self.run(&snapshot_args(app, root, view), None) {
+            Err(DriverError::Failed { code, .. }) if code == "TREE_TOO_LARGE" => self
+                .run(&snapshot_args(app, root, View::Skeleton), None)
+                .map(|data| (data, true)),
+            r => r.map(|data| (data, false)),
+        }
     }
 
     /// The name of the running app with this bundle ID, from `list-apps`.
@@ -360,8 +378,13 @@ impl Driver {
             .current(target)
             .map(|(a, f)| (a.to_string(), f.clone()))?;
         // ponytail: a drill on a container also renews the refs below it; targets are controls.
-        let now = match self.run(&snapshot_args(&app, Some(target), View::Controls), None) {
-            Ok(data) => read_snapshot(&app, data)?.1.remove(target),
+        // All of a page is below its scroll area, and none of it says which area this is.
+        let view = match known.role.as_str() {
+            "scrollarea" => View::Skeleton,
+            _ => View::Controls,
+        };
+        let now = match self.see(&app, Some(target), view) {
+            Ok((data, _)) => read_snapshot(&app, data)?.1.remove(target),
             Err(DriverError::Stale { .. }) => None,
             Err(e) => return Err(e),
         };
@@ -567,7 +590,11 @@ fn snapshot_args(app: &str, root: Option<&str>, view: View) -> Vec<String> {
     ];
     match view {
         View::Full => {}
-        View::Skeleton => a.push("--skeleton".into()),
+        View::Skeleton => {
+            a.push("--skeleton".into());
+            // Below a root the driver's skeleton is the whole tree, so the depth is set here.
+            a.extend(root.map(|_| "--max-depth=2".into()));
+        }
         View::Controls => a.push("-i".into()),
     }
     a.extend(root.map(|r| format!("--root={r}")));
@@ -591,8 +618,9 @@ fn parse(stdout: &[u8]) -> Result<Value, (DriverError, bool)> {
         return Ok(env["data"].take());
     }
     let e = &mut env["error"];
-    // A timeout is never retried, whatever the disposition says.
-    let safe = e["disposition"]["retry"] == "safe" && e["code"] != "TIMEOUT";
+    // These two are never retried as they are, whatever the disposition says.
+    let again = e["code"] != "TIMEOUT" && e["code"] != "TREE_TOO_LARGE";
+    let safe = e["disposition"]["retry"] == "safe" && again;
     let err = match e["code"].as_str().unwrap_or("UNKNOWN") {
         "STALE_REF" | "SNAPSHOT_NOT_FOUND" => DriverError::Stale { fresh: None },
         code => failed(code, e["message"].as_str().unwrap_or("")),
@@ -619,6 +647,7 @@ fn read_snapshot(
         id,
         app: app.to_string(),
         complete: data["complete"] == true,
+        skeleton: false,
         tree: data["tree"].take(),
     };
     Ok((snap, facts))

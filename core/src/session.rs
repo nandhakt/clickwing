@@ -360,6 +360,8 @@ impl<S: Shell> Session<S> {
                     (r.op, r.direction) = (Some(Op::Scroll), Some(direction.to_string()));
                     r.target = Some(router::scroll_area(&snap.tree)?);
                 }
+                // What the skeleton leaves out could have the same label.
+                Command::Click(_) if snap.skeleton => return None,
                 Command::Click(label) => {
                     r.op = Some(Op::Click);
                     r.target = Some(router::named(&snap.tree, label)?);

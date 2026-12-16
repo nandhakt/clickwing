@@ -270,7 +270,7 @@ All reading and acting on other apps goes through one pinned `agent-desktop` rel
 
 | ClickWing step | `agent-desktop` command | Note |
 | --- | --- | --- |
-| Read a tree | `snapshot --app <name> --compact --include-bounds` | The whole tree, static text included, so page text, mail bodies and status labels reach the model. Over 6,000 tokens: `--skeleton` instead, then `--root <ref>` on the region needed. The re-read before an action adds `-i --root <ref>`: controls only. A sheet is its own surface: `--surface sheet` |
+| Read a tree | `snapshot --app <name> --compact --include-bounds` | The whole tree, static text included, so page text, mail bodies and status labels reach the model. Over 6,000 tokens, or when the driver says `TREE_TOO_LARGE`: `--skeleton` instead, then `--root <ref>` on the region needed. On the fast path only the second counts, and a click is then left to the model, as the skeleton may lack a second control with the same label. The re-read before an action adds `-i --root <ref>`: controls only; for a scroll area `--skeleton --max-depth=2 --root <ref>`, as the whole page is below it. A sheet is its own surface: `--surface sheet` |
 | Click | `click`, `double-click`, `right-click` | By ref |
 | Type | `type --stdin`, `set-value --stdin`; `type --headed --stdin` only when bringing an app forward to type | Text goes on stdin so it never appears in process arguments. `type` into a web field that is not rich text is sent as `set-value` of the field's text plus the new text, read back (Bringing an app forward to type). `set_value` on rich text is refused: the text changes but the page never hears it |
 | Keys | `press <combo> --app <name>` | Key names validated against an allow-list first. Takes an app or window, not a ref |
