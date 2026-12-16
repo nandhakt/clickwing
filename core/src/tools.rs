@@ -85,6 +85,7 @@ fn act<S: Shell>(s: &mut Session<S>, args: &Value) -> Value {
             text: field(x, "text"),
             key: field(x, "key"),
             direction: field(x, "direction"),
+            reason: field(x, "reason"),
         })
         .collect();
     act_json(&steps, &s.act(&requests))

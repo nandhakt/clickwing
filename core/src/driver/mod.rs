@@ -268,7 +268,6 @@ impl Driver {
         Ok(snap)
     }
 
-    /// The facts recorded for a ref, if it is from its app's newest snapshot.
     /// The name of the running app with this bundle ID, from `list-apps`.
     pub fn app_name(&self, bundle_id: &str) -> Option<String> {
         let apps = self.run(&["list-apps"], None).ok()?;
@@ -277,6 +276,7 @@ impl Driver {
         app["name"].as_str().map(str::to_string)
     }
 
+    /// The facts recorded for a ref, if it is from its app's newest snapshot.
     pub fn facts(&self, target: &str) -> Option<(&str, &Facts)> {
         self.current(target).ok()
     }
@@ -289,8 +289,21 @@ impl Driver {
     }
 
     /// The focused element in an app's newest snapshot: what a key press lands on.
-    pub fn focused(&self, app: &str) -> Option<&Facts> {
-        self.newest.get(app)?.facts.values().find(|f| f.focused)
+    pub fn focused(&self, app: &str) -> Option<(&str, &Facts)> {
+        let mut all = self.newest.get(app)?.facts.iter();
+        all.find(|(_, f)| f.focused).map(|(r, f)| (r.as_str(), f))
+    }
+
+    /// After the person confirmed a step that sends text or a key: the element is the same, has
+    /// the same text and, if it had the focus, still has it. In a terminal the text is the line
+    /// that runs. Otherwise what they read is no longer what would happen.
+    pub fn unchanged(&mut self, target: &str) -> Result<(), DriverError> {
+        let known = self.current(target)?.1.clone();
+        let (app, now) = self.verify(target)?;
+        if now.value == known.value && now.focused == known.focused {
+            return Ok(());
+        }
+        Err(self.stale(&app))
     }
 
     /// Runs one step after re-reading its target. A click is never retried: its result is

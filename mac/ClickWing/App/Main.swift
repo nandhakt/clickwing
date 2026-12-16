@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBar?
     private var panel: RequestPanel?
     private var overlay: OverlayWindows?
+    private var trusted: TrustedPanel?
     private var settings: SettingsWindow?
     private var hotKey: HotKey?
     private var resting: Timer?
@@ -41,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar = MenuBar(model: model, openPanel: panel.show) { settings.show($0) }
         hotKey = HotKey { panel.toggle() }
         overlay = OverlayWindows(model.overlay)
+        trusted = TrustedPanel(model: model)
         (self.model, self.panel, self.settings) = (model, panel, settings)
         model.needsPerson = panel.show
         model.shortcutChanged = { [weak self] in self?.listen() }

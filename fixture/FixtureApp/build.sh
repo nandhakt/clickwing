@@ -31,6 +31,6 @@ EOF
   codesign --force --sign "${SIGN_ID:--}" "$APP"
   echo "built $APP"
 done
-# The test-only stand-in for the app's TargetProbe (fixture/TargetProbe/main.swift).
-swiftc -O -target arm64-apple-macos26.0 "$ROOT/fixture/TargetProbe/main.swift" -o "$ROOT/build/TargetProbe"
+# The app's TargetProbe as a program, for the scripted shell (fixture/TargetProbe/main.swift).
+swiftc -O -target arm64-apple-macos26.0 "$ROOT/fixture/TargetProbe/main.swift" "$ROOT/mac/ClickWing/App/TargetProbe.swift" -o "$ROOT/build/TargetProbe"
 echo "built $ROOT/build/TargetProbe"

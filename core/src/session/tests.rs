@@ -9,6 +9,10 @@ struct Scripted {
     consent: bool,
     confirm: bool,
     asked: Vec<String>,
+    /// The last confirmation panel.
+    panel: Option<Confirmation>,
+    /// Written to the stub's field while the confirmation panel is open.
+    meanwhile: Option<(PathBuf, &'static str)>,
     rich: bool,
     forward: bool,
     said: Vec<String>,
@@ -27,16 +31,25 @@ impl Shell for Scripted {
         };
         Some((bundle.into(), "TEAM".into()))
     }
-    fn consent(&mut self, app: &str, _: &str) -> bool {
+    fn consent(&mut self, app: &str, _: &str, team_id: &str) -> Consent {
+        assert_eq!(team_id, "TEAM");
         self.asked.push(format!("consent {app}"));
-        self.consent
+        if self.consent {
+            Consent::Session
+        } else {
+            Consent::NotNow
+        }
     }
-    fn confirm(&mut self, sentence: &str) -> bool {
-        self.asked.push(sentence.to_string());
+    fn confirm(&mut self, about: &Confirmation) -> bool {
+        self.asked.push(about.sentence.clone());
+        self.panel = Some(about.clone());
+        if let Some((file, text)) = &self.meanwhile {
+            fs::write(file, text).unwrap();
+        }
         self.confirm
     }
-    fn is_default_button(&self, _: &str, _: &Facts) -> bool {
-        false
+    fn default_button(&self, _: &str, _: &Facts) -> DefaultButton {
+        DefaultButton::No
     }
     fn activate(&mut self, bundle_id: &str) -> bool {
         self.asked.push(format!("activate {bundle_id}"));
@@ -120,6 +133,8 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
         consent: true,
         confirm: false,
         asked: vec![],
+        panel: None,
+        meanwhile: None,
         rich: false,
         forward: false,
         said: vec![],
@@ -647,4 +662,54 @@ fn at20_an_extra_field_is_invalid_and_nothing_runs() {
     tools.call("act", &json!({"steps": [step]}));
     assert!(dir.join("stub.calls").exists());
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// The confirmation panel gets the gate's words, the model's reason and where the target is.
+/// If what the person read has changed by the time they answer, nothing is sent.
+#[test]
+fn a_confirmation_shows_what_would_happen_and_holds_only_for_that() {
+    let dir = std::env::temp_dir().join(format!("clickwing-confirm-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let mut s = session(&dir);
+    let calls = || fs::read_to_string(dir.join("stub.calls")).unwrap_or_default();
+    s.begin_turn();
+    s.shell.confirm = true;
+    s.observe("Fixture", None).unwrap();
+    assert_eq!(
+        *s.granted.lock().unwrap(),
+        [("test.fixture".to_string(), "TEAM".to_string())],
+        "This session outlives the turn"
+    );
+
+    let send = Request {
+        reason: Some("The mail is\u{202E} ready".into()),
+        ..click("@s1:e2")
+    };
+    s.act(&[send]);
+    let panel = s.shell.panel.take().unwrap();
+    assert_eq!(panel.reason.as_deref(), Some("The mail is ready"));
+    assert_eq!((panel.detail, panel.window), (None, Some(1)));
+
+    // A key lands on the focused field: its text is read again after the answer.
+    let quit = Request {
+        op: Some(Op::Press),
+        app: Some("Fixture".into()),
+        key: Some("cmd+q".into()),
+        ..Request::default()
+    };
+    s.observe("Fixture", None).unwrap();
+    let before = calls();
+    s.shell.meanwhile = Some((dir.join("stub.value"), "something else"));
+    let r = s.act(std::slice::from_ref(&quit));
+    assert_eq!(statuses(&r), [("stale", 3)]);
+    assert!(r.tree.is_some() && calls() == before, "nothing was pressed");
+    assert_eq!(
+        s.shell.panel.take().unwrap().reason,
+        None,
+        "not the last one's"
+    );
+
+    s.shell.meanwhile = None;
+    assert_eq!(statuses(&s.act(&[quit])), [("executed", 3)]);
+    let _ = fs::remove_dir_all(&dir);
 }

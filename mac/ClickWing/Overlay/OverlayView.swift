@@ -19,8 +19,9 @@ struct OverlayView: View {
                         .clipShape(Window(rect: here(frame)))
                 }
             }
-            ForEach(overlay.targets.indices, id: \.self) { i in
-                let mark = overlay.targets[i]
+            let targets = overlay.targets + [overlay.asked].compactMap(\.self)
+            ForEach(targets.indices, id: \.self) { i in
+                let mark = targets[i]
                 if let frame = overlay.frames[mark.window] {
                     Outline(rect: here(mark.rect(in: frame)).insetBy(dx: -line, dy: -line), radius: RK.radius.button)
                         .stroke(RK.color.link, width: line)

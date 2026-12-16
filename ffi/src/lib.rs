@@ -4,7 +4,7 @@
 use clickwing_core::annotate::{Area, Place, Shape, ShapeKind};
 use clickwing_core::app::{self, App, Paths};
 use clickwing_core::engines::Status;
-use clickwing_core::session::{Facts, Shell};
+use clickwing_core::session::{Confirmation, Consent, DefaultButton, Facts, Shell};
 use clickwing_core::settings::{AppEntry, AppSettings, EngineId, Mode};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -100,6 +100,29 @@ pub struct Shape {
     pub items: Vec<String>,
 }
 
+#[uniffi::remote(Enum)]
+pub enum Consent {
+    NotNow,
+    Session,
+    Always,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DefaultButton {
+    No,
+    InWindow,
+    This,
+}
+
+#[uniffi::remote(Record)]
+pub struct Confirmation {
+    pub sentence: String,
+    pub detail: Option<String>,
+    pub reason: Option<String>,
+    pub window: Option<u32>,
+    pub target: Option<Area>,
+}
+
 #[derive(uniffi::Enum)]
 pub enum EngineState {
     Ready,
@@ -119,16 +142,16 @@ pub struct AppIdentity {
 #[derive(uniffi::Record)]
 pub struct Element {
     pub role: String,
-    pub in_dialog: bool,
-    pub in_web: bool,
+    pub frame: Option<Area>,
+    pub window: Option<u32>,
 }
 
 impl From<&Facts> for Element {
     fn from(f: &Facts) -> Self {
         Element {
             role: f.role.clone(),
-            in_dialog: f.in_dialog,
-            in_web: f.in_web,
+            frame: f.frame.map(Area::from),
+            window: f.window.strip_prefix("w-").and_then(|n| n.parse().ok()),
         }
     }
 }
@@ -145,9 +168,9 @@ pub struct Answer {
 #[uniffi::export(with_foreign)]
 pub trait MacShell: Send + Sync {
     fn identify(&self, app: String) -> Option<AppIdentity>;
-    fn consent(&self, app: String, bundle_id: String) -> bool;
-    fn confirm(&self, sentence: String) -> bool;
-    fn is_default_button(&self, app: String, element: Element) -> bool;
+    fn consent(&self, app: String, bundle_id: String, team_id: String) -> Consent;
+    fn confirm(&self, about: Confirmation) -> bool;
+    fn default_button(&self, app: String, element: Element) -> DefaultButton;
     fn activate(&self, bundle_id: String) -> bool;
     fn open_window(&self, bundle_id: String);
     fn is_rich_text(&self, app: String, element: Element) -> bool;
@@ -169,14 +192,14 @@ impl Shell for Forward {
         let id = self.0.identify(app.into())?;
         Some((id.bundle_id, id.team_id))
     }
-    fn consent(&mut self, app: &str, bundle_id: &str) -> bool {
-        self.0.consent(app.into(), bundle_id.into())
+    fn consent(&mut self, app: &str, bundle_id: &str, team_id: &str) -> Consent {
+        self.0.consent(app.into(), bundle_id.into(), team_id.into())
     }
-    fn confirm(&mut self, sentence: &str) -> bool {
-        self.0.confirm(sentence.into())
+    fn confirm(&mut self, about: &Confirmation) -> bool {
+        self.0.confirm(about.clone())
     }
-    fn is_default_button(&self, app: &str, facts: &Facts) -> bool {
-        self.0.is_default_button(app.into(), facts.into())
+    fn default_button(&self, app: &str, facts: &Facts) -> DefaultButton {
+        self.0.default_button(app.into(), facts.into())
     }
     fn activate(&mut self, bundle_id: &str) -> bool {
         self.0.activate(bundle_id.into())

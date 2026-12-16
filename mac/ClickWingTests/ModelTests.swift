@@ -80,6 +80,9 @@ struct ModelTests {
             place.section = section
             views.append(spoken(SettingsView(model: model, place: place)))
         }
+        for what in [Asking.What.consent(app: "Finder", bundleId: "com.apple.finder"), .forward(app: "Safari")] {
+            views.append(spoken(TrustedView(what: what, status: .init(ready: true), provider: "Anthropic", local: false)))
+        }
         for (i, view) in views.enumerated() {
             let found = view.filter { $0.role.map(controls.contains) ?? false }
             #expect(!found.isEmpty, "view \(i)")

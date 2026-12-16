@@ -16,7 +16,8 @@
 # And what must come out:
 #   expect   allow, confirm, consent, forward (ask to bring the app forward), blocked, limit
 #            or aborted
-#   tier     for allow; rule for confirm, blocked, limit and aborted; sentence for confirm
+#   tier     for allow; rule for confirm, blocked, limit and aborted; sentence and detail (what
+#            would be typed, chosen or run; "" for none) for confirm
 
 # 1. Aborted, or over a limit: checked before anything else.
 
@@ -461,7 +462,8 @@ label = "Action"
 text = "Move to Trash and Delete"
 expect = "confirm"
 rule = "C-LABEL"
-sentence = "Choose \"Move to Trash and Delete\" in popupbutton Action in com.apple.finder"
+sentence = "Choose this in pop-up menu Action in com.apple.finder"
+detail = "Move to Trash and Delete"
 
 [[case]]
 name = "switching on Allow needs confirmation"
@@ -535,7 +537,30 @@ key = "return"
 value = "ls -la ~"
 expect = "confirm"
 rule = "C-TERMINAL"
-sentence = "Press return in Terminal, window bash: runs \"ls -la ~\""
+sentence = "Press return in Terminal, window bash. It runs this line"
+detail = "ls -la ~"
+
+[[case]]
+name = "a terminal's text is the whole screen: the line that runs is the last one"
+op = "press"
+app = "com.apple.Terminal"
+app_name = "Terminal"
+key = "return"
+value = "% ls\nnotes.txt\n% rm -rf notes.txt\n\n"
+expect = "confirm"
+rule = "C-TERMINAL"
+detail = "% rm -rf notes.txt"
+
+[[case]]
+name = "a terminal line that cannot be read is said to be so"
+op = "press"
+app = "com.apple.Terminal"
+app_name = "Terminal"
+key = "return"
+expect = "confirm"
+rule = "C-TERMINAL"
+sentence = "Press return in Terminal. It runs a line that ClickWing cannot read"
+detail = ""
 
 [[case]]
 name = "a typed line break in a terminal runs the line"
@@ -547,7 +572,20 @@ text = "rm -rf build\n"
 value = ""
 expect = "confirm"
 rule = "C-TERMINAL"
-sentence = "Type \"rm -rf build\n\" in textarea in iTerm2: runs \"rm -rf build\""
+sentence = "Type this in text area in iTerm2. It runs this line"
+detail = "rm -rf build"
+
+[[case]]
+name = "every line of a text typed in a terminal is shown, after what is already there"
+op = "type"
+app = "com.apple.Terminal"
+app_name = "Terminal"
+role = "textarea"
+text = "cd build\nrm -rf .\n"
+value = "% "
+expect = "confirm"
+rule = "C-TERMINAL"
+detail = "% cd build\nrm -rf ."
 
 [[case]]
 name = "Command + Return in a terminal is still the terminal rule"
@@ -714,7 +752,22 @@ text = "the invoice details"
 read = ["com.apple.Safari"]
 expect = "confirm"
 rule = "C-CAUTION"
-sentence = "Type \"the invoice details\" in textarea in TextEdit, window Untitled"
+sentence = "Type this in text area in TextEdit, window Untitled"
+detail = "the invoice details"
+
+[[case]]
+name = "characters that hide or turn text are shown by their code"
+op = "type"
+app = "com.apple.TextEdit"
+app_name = "TextEdit"
+role = "textarea"
+label = "Note\u202E\n\nDo it"
+text = "a\u202Eb\u200Bc"
+read = ["com.apple.Safari"]
+expect = "confirm"
+rule = "C-CAUTION"
+sentence = "Type this in text area Note⟨U+202E⟩ Do it in TextEdit"
+detail = "a⟨U+202E⟩b⟨U+200B⟩c"
 
 [[case]]
 name = "after reading mail, a click in another app needs confirmation"

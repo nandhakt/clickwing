@@ -2,10 +2,6 @@ import AppKit
 
 /// The session's shell on a real Mac. The core calls it from the turn's thread; anything that
 /// needs the main thread goes there and waits.
-///
-/// Until the trusted panels exist (M14) every question they would ask is answered no: an app
-/// must be allowed in Settings first, a consequential step is refused, and so is bringing an app
-/// forward. What TargetProbe would find out (M14) is answered with the stricter of the two.
 final class SystemShell: MacShell, @unchecked Sendable {
     /// Set once, before the first turn.
     @MainActor weak var model: Model?
@@ -20,14 +16,64 @@ final class SystemShell: MacShell, @unchecked Sendable {
         onMain { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
     }
 
-    func consent(app _: String, bundleId _: String) -> Bool { false }
-    func confirm(sentence _: String) -> Bool { false }
-    func allowForward(app _: String) -> Bool { false }
-    func bringForward(app _: String, element _: Element) -> Bool { false }
-    func isDefaultButton(app _: String, element: Element) -> Bool {
-        element.inDialog && element.role.lowercased().contains("button")
+    // MARK: The trusted panels
+
+    func consent(app: String, bundleId: String, teamId: String) -> Consent {
+        let entry = AppEntry(name: name(app), bundleId: bundleId, teamId: teamId)
+        return switch put(.consent(app: entry.name, bundleId: bundleId)) {
+        case .no: .notNow
+        case .once: .session
+        case .always:
+            // Not saved: it still holds until ClickWing quits, and Settings says why.
+            onMain { self.model?.allow(entry) ?? false } ? .always : .session
+        }
     }
-    func isRichText(app _: String, element: Element) -> Bool { element.inWeb }
+
+    func confirm(about: Confirmation) -> Bool { put(.confirm(about)) != .no }
+    func allowForward(app: String) -> Bool { put(.forward(app: name(app))) != .no }
+
+    private func put(_ what: Asking.What) -> Asking.Decision {
+        let reply = Reply<Asking.Decision>()
+        onMain {
+            guard let model = self.model else { return reply.give(.no) }
+            model.put(Asking(what: what, reply: reply))
+        }
+        return reply.wait()
+    }
+
+    /// The app's own name, not the spelling the model used.
+    private func name(_ app: String) -> String { running(app)?.localizedName ?? app }
+
+    private func running(_ app: String) -> NSRunningApplication? {
+        guard let id = identify(app: app)?.bundleId else { return nil }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id).first
+    }
+
+    // MARK: Other apps
+
+    func defaultButton(app: String, element: Element) -> DefaultButton {
+        switch TargetProbe.defaultButton(pid: pid(app), role: element.role, frame: element.frame?.rect) {
+        case .no: .no
+        case .window: .inWindow
+        case .this: .this
+        }
+    }
+
+    func isRichText(app: String, element: Element) -> Bool {
+        TargetProbe.isRichText(pid: pid(app), frame: element.frame?.rect)
+    }
+
+    private func pid(_ app: String) -> pid_t { running(app)?.processIdentifier ?? 0 }
+
+    /// The window is raised first, so that it is the key window once its app is in front. The core
+    /// checks that before it sends any key.
+    func bringForward(app: String, element: Element) -> Bool {
+        guard let running = running(app), let id = running.bundleIdentifier else { return false }
+        if let frame = element.window.flatMap(Overlay.onScreen) {
+            TargetProbe.raiseWindow(pid: running.processIdentifier, at: frame)
+        }
+        return activate(bundleId: id)
+    }
 
     /// Brings an app to the front. macOS 26 refuses a background app that activates another
     /// directly, but opens it when asked to.
@@ -55,7 +101,7 @@ final class SystemShell: MacShell, @unchecked Sendable {
     }
 
     func ask(question: String, choices: [String]) -> String? {
-        let reply = Reply()
+        let reply = Reply<String?>()
         onMain {
             guard let model = self.model else { return reply.give(nil) }
             model.ask(.init(text: question, choices: choices, reply: reply))

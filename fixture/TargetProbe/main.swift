@@ -1,39 +1,14 @@
-// CLICKWING_TEST_ONLY. Stands in for the app's TargetProbe while clickwing-cli runs the
-// scenarios; never shipped. Usage: TargetProbe <pid> <x> <y>
-// Prints "rich" when the text element at the point (screen points, top-left origin) is
-// rich text: an AXTextArea inside web content. The driver calls every web text element
-// "textfield", and WebKit and Chrome both give a <textarea> and a contenteditable editor the
-// role AXTextArea with no attribute that tells them apart, so a web text area counts too.
-// Prints "plain" otherwise. Needs Accessibility for the app that runs it.
-import ApplicationServices
+// CLICKWING_TEST_ONLY. The app's own TargetProbe (mac/ClickWing/App/TargetProbe.swift) as a
+// program, for clickwing-cli's scripted shell; never shipped. Built by fixture/FixtureApp/build.sh.
+// Usage: TargetProbe <pid> <role> <x> <y> <width> <height>   (screen points, top-left origin)
+// Prints two words: no, window or this (the default button); rich or plain.
+// Needs Accessibility for the app that runs it.
+import Foundation
 
 let a = CommandLine.arguments
-guard a.count == 4, let pid = Int32(a[1]), let x = Float(a[2]), let y = Float(a[3]) else {
-    FileHandle.standardError.write("usage: TargetProbe <pid> <x> <y>\n".data(using: .utf8)!)
+guard a.count == 7, let pid = pid_t(a[1]), case let n = a[3...].compactMap(Double.init), n.count == 4 else {
+    FileHandle.standardError.write(Data("usage: TargetProbe <pid> <role> <x> <y> <width> <height>\n".utf8))
     exit(2)
 }
-
-func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
-    var v: CFTypeRef?
-    return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
-}
-func role(_ e: AXUIElement) -> String { attr(e, "AXRole") as? String ?? "" }
-func parent(_ e: AXUIElement) -> AXUIElement? {
-    guard let p = attr(e, "AXParent"), CFGetTypeID(p) == AXUIElementGetTypeID() else { return nil }
-    return (p as! AXUIElement)
-}
-
-var hit: AXUIElement?
-guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid), x, y, &hit) == .success else {
-    print("plain")
-    exit(0)
-}
-// The point may land on text inside the editor: walk up to the text element itself.
-var e = hit
-while let c = e, !["AXTextArea", "AXTextField"].contains(role(c)) { e = parent(c) }
-var rich = false
-if let text = e, role(text) == "AXTextArea" {
-    var up = parent(text)
-    while let p = up, !rich { rich = role(p) == "AXWebArea"; up = parent(p) }
-}
-print(rich ? "rich" : "plain")
+let frame = n[2] > 0 ? CGRect(x: n[0], y: n[1], width: n[2], height: n[3]) : nil
+print(TargetProbe.defaultButton(pid: pid, role: a[2], frame: frame), TargetProbe.isRichText(pid: pid, frame: frame) ? "rich" : "plain")

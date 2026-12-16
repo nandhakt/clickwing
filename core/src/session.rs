@@ -15,24 +15,57 @@ use crate::policy::{
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MAX_STEPS: usize = 8;
 const DENIALS_TO_END_TURN: u32 = 2;
+
+/// The person's answer about an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Consent {
+    NotNow,
+    /// Until ClickWing quits.
+    Session,
+    /// The shell has added the app to the settings.
+    Always,
+}
+
+/// What `TargetProbe` finds about an element and its window's default button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefaultButton {
+    /// The window has none.
+    No,
+    /// The window or sheet has one, so Return there presses it.
+    InWindow,
+    /// The element is it.
+    This,
+}
+
+/// What the confirmation panel shows. All of it is the gate's but the reason.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Confirmation {
+    pub sentence: String,
+    /// The text to type, the option to choose or the line a terminal would run, in full.
+    pub detail: Option<String>,
+    /// The model's own words: drawn as model content.
+    pub reason: Option<String>,
+    /// The real target, for the outline: its window and its place on screen.
+    pub window: Option<u32>,
+    pub target: Option<Area>,
+}
 
 /// What only the trusted shell can do or know: who signed an app, the person's answers, which
 /// button is a dialog's default, and bringing an app forward.
 pub trait Shell {
     /// Bundle ID and signing team of an app, by the name the model uses.
     fn identify(&self, app: &str) -> Option<(String, String)>;
-    /// Not now (false), This session or Always (true).
-    fn consent(&mut self, app: &str, bundle_id: &str) -> bool;
+    fn consent(&mut self, app: &str, bundle_id: &str, team_id: &str) -> Consent;
     /// The confirmation panel. False when declined or after 30 seconds.
-    fn confirm(&mut self, sentence: &str) -> bool;
-    /// `TargetProbe`: whether this element is the default button of its sheet or dialog.
-    fn is_default_button(&self, app: &str, facts: &Facts) -> bool;
+    fn confirm(&mut self, about: &Confirmation) -> bool;
+    /// `TargetProbe`, about the default button of the element's window or sheet.
+    fn default_button(&self, app: &str, facts: &Facts) -> DefaultButton;
     /// Bring an app forward (fast path only). False if it could not.
     fn activate(&mut self, bundle_id: &str) -> bool;
     /// Ask a running app with no window to open one, without bringing it forward.
@@ -69,6 +102,8 @@ pub struct Request {
     pub text: Option<String>,
     pub key: Option<String>,
     pub direction: Option<String>,
+    /// Why, in the model's words, for the confirmation panel. The gate never reads it.
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +167,11 @@ pub struct Session<S: Shell> {
     /// Set from any thread to stop the turn, without waiting for a step that is running.
     /// Whoever sets it clears it before the next turn.
     pub stop: Arc<AtomicBool>,
+    /// (bundle ID, signing team) of the apps allowed with "This session".
+    pub granted: Arc<Mutex<Vec<(String, String)>>>,
+    /// The ref the current step acts on, and the model's reason, for the confirmation panel.
+    on: Option<String>,
+    reason: Option<String>,
     turn: Turn,
     recent: VecDeque<Instant>,
     last_input: Instant,
@@ -158,6 +198,9 @@ impl<S: Shell> Session<S> {
             dry_run: false,
             log: ActionLog::default(),
             stop: Arc::default(),
+            granted: Arc::default(),
+            on: None,
+            reason: None,
             turn: Turn::default(),
             recent: VecDeque::new(),
             last_input: Instant::now(),
@@ -382,7 +425,7 @@ impl<S: Shell> Session<S> {
                 None => return (plain(Status::Stale), None, Some(app)),
             },
             (None, Op::Press) => {
-                let focused = self.driver.focused(&app).cloned();
+                let focused = self.driver.focused(&app).map(|(_, f)| f.clone());
                 self.target(&app, focused.as_ref())
             }
             (None, _) => self.app_target(&app),
@@ -408,6 +451,10 @@ impl<S: Shell> Session<S> {
             text: r.text.clone(),
             key: r.key.clone(),
         };
+        // What the step lands on: its target, or for a key the focused element.
+        let focused = || self.driver.focused(&app).map(|(r, _)| r.to_string());
+        let on = r.target.clone().or_else(focused);
+        (self.on, self.reason) = (on.clone(), r.reason.as_deref().map(clean));
         let (tier, rule, confirmed) = match self.decide(&action, &target, false) {
             Ok(d) => d,
             Err(refused) => return (refused, None, Some(app)),
@@ -415,13 +462,8 @@ impl<S: Shell> Session<S> {
         self.working(&app);
         if self.dry_run {
             self.count();
-            let on = match &r.target {
-                Some(t) => self.driver.facts(t).map(|(_, f)| f),
-                None => self.driver.focused(&app), // where a key would go
-            };
-            let area = on.and_then(|f| f.frame);
-            if let (Some(window), Some(area)) = (self.driver.window(&app), area) {
-                self.shell.preview(window, area.into());
+            if let (Some(window), Some(area)) = self.place(&app) {
+                self.shell.preview(window, area);
             }
             let previewed = StepResult {
                 tier,
@@ -430,6 +472,23 @@ impl<S: Shell> Session<S> {
                 ..plain(Status::Previewed)
             };
             return (previewed, None, Some(app));
+        }
+        if confirmed
+            && matches!(op, Op::Press | Op::Type | Op::SetValue)
+            && let Some(Err(e)) = on.map(|on| self.driver.unchanged(&on))
+        {
+            let (status, error, fresh) = match e {
+                DriverError::Stale { fresh } => (Status::Stale, None, fresh),
+                DriverError::Failed { code, .. } => (Status::DriverError, Some(code), None),
+            };
+            let changed = StepResult {
+                tier,
+                rule,
+                confirmed,
+                error,
+                ..plain(status)
+            };
+            return (changed, fresh, Some(app));
         }
         // Background mode: no step may take the front. Activate is the one that means to.
         let front = (op != Op::Activate)
@@ -471,6 +530,13 @@ impl<S: Shell> Session<S> {
                 (done(Status::DriverError, Some(code)), None, Some(app))
             }
         }
+    }
+
+    /// Where the current step's element is: its app's window, and its frame.
+    fn place(&self, app: &str) -> (Option<u32>, Option<Area>) {
+        let facts = self.on.as_deref().and_then(|on| self.driver.facts(on));
+        let frame = facts.and_then(|(_, f)| f.frame).map(Area::from);
+        (self.driver.window(app), frame)
     }
 
     /// An app started in Background may come up with no window, as TextEdit does. The shell asks
@@ -662,12 +728,20 @@ impl<S: Shell> Session<S> {
                     });
                 }
                 Decision::AskConsent => {
-                    let yes = self.shell.consent(&t.app_name, &t.bundle_id);
-                    self.last_input = Instant::now();
-                    if !yes {
-                        return Err(self.denied(0, None));
-                    }
                     let id = (t.bundle_id.clone(), t.team_id.clone());
+                    match self.shell.consent(&t.app_name, &id.0, &id.1) {
+                        Consent::NotNow => {
+                            self.last_input = Instant::now();
+                            return Err(self.denied(0, None));
+                        }
+                        Consent::Session => {
+                            let mut granted =
+                                self.granted.lock().unwrap_or_else(|p| p.into_inner());
+                            granted.push(id.clone());
+                        }
+                        Consent::Always => {}
+                    }
+                    self.last_input = Instant::now();
                     self.settings.allowed.push(id);
                 }
                 Decision::AskForward => {
@@ -679,9 +753,20 @@ impl<S: Shell> Session<S> {
                     self.turn.forward_apps.push(t.bundle_id.clone());
                 }
                 Decision::Allow { tier } => return Ok((tier, None, false)),
-                Decision::Confirm { rule, sentence } => {
+                Decision::Confirm {
+                    rule,
+                    sentence,
+                    detail,
+                } => {
                     if !confirmed {
-                        let yes = self.shell.confirm(&sentence);
+                        let (window, target) = self.place(&t.app_name);
+                        let yes = self.shell.confirm(&Confirmation {
+                            sentence,
+                            detail,
+                            reason: self.reason.clone(),
+                            window,
+                            target,
+                        });
                         self.last_input = Instant::now();
                         if !yes {
                             return Err(self.denied(3, Some(rule)));
@@ -735,8 +820,9 @@ impl<S: Shell> Session<S> {
             t.role = f.role.clone();
             t.label = f.label.clone();
             t.secure = f.secure;
-            t.in_dialog = f.in_dialog;
-            t.default_button = self.shell.is_default_button(app, f);
+            let button = self.shell.default_button(app, f);
+            t.in_dialog = f.in_dialog || button != DefaultButton::No;
+            t.default_button = button == DefaultButton::This;
             // ponytail: no address bar detection yet; Return there falls back to C-RETURN.
             t.value = f.value.clone();
         }

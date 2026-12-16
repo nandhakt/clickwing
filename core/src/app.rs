@@ -41,6 +41,8 @@ pub struct App<S: Shell + Clone + Send + 'static> {
     refused: bool,
     live: Mutex<Option<Live<S>>>,
     stop: Arc<AtomicBool>,
+    /// The apps allowed with "This session": until ClickWing quits, whatever engine runs.
+    granted: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 /// The engine in use and its session: one conversation, kept until the engine changes or rests.
@@ -87,6 +89,7 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
             refused,
             live: Mutex::new(None),
             stop: Arc::default(),
+            granted: Arc::default(),
         })
     }
 
@@ -164,6 +167,7 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
         {
             let mut s = lock(&l.session);
             s.settings = rules(&settings);
+            s.settings.allowed.extend(lock(&self.granted).clone());
             s.dry_run = settings.mode == Mode::DryRun;
             s.begin_turn();
         }
@@ -231,6 +235,7 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
             policy::Settings::default(),
         )?;
         session.stop = self.stop.clone();
+        session.granted = self.granted.clone();
         session.log.path = Some(self.paths.logs.join("actions.jsonl"));
         session.log.engine = choice.engine.name().into();
         let session = Arc::new(Mutex::new(session));

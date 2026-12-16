@@ -140,9 +140,9 @@ pub struct Target {
     pub role: String,
     pub label: String,
     pub secure: bool,
-    /// Inside a sheet, dialog or alert.
+    /// Inside a sheet, dialog or alert, or a window that has a default button: Return presses it.
     pub in_dialog: bool,
-    /// The default button of its sheet, dialog or alert, from `TargetProbe`.
+    /// The default button of its window or sheet, from `TargetProbe`.
     pub default_button: bool,
     /// A browser's address bar.
     pub address_bar: bool,
@@ -203,9 +203,11 @@ pub enum Decision {
         tier: u8,
     },
     /// Tier 3. The sentence is the gate's own, from target facts, for the confirmation panel.
+    /// The detail is what would be typed, chosen or run, in full.
     Confirm {
         rule: String,
         sentence: String,
+        detail: Option<String>,
     },
 }
 
@@ -242,10 +244,14 @@ pub fn classify(a: &Action, t: &Target, turn: &Turn, s: &Settings) -> Decision {
     }
     // 5. Tier 3 needs confirmation.
     match tier(op, a, t, turn, s) {
-        (3, Some(rule)) => Decision::Confirm {
-            rule,
-            sentence: sentence(op, a, t),
-        },
+        (3, Some(rule)) => {
+            let (sentence, detail) = sentence(op, a, t);
+            Decision::Confirm {
+                rule,
+                sentence,
+                detail,
+            }
+        }
         (tier, _) => Decision::Allow { tier },
     }
 }
@@ -357,36 +363,86 @@ fn test_kind(_: &Settings, _: &str, _: &str) -> bool {
     false
 }
 
-/// The confirmation sentence, from target facts: "Click button Send in Mail, window Inbox".
-/// Text to be typed is shown in full; a terminal line is shown exactly.
-fn sentence(op: Op, a: &Action, t: &Target) -> String {
-    let what = format!("{} {}", t.role, t.label).trim().to_string();
+/// The confirmation sentence, from target facts: "Click button Send in Mail, window Inbox". With
+/// it, in full, the text to be typed, the option to be chosen or the line a terminal would run.
+fn sentence(op: Op, a: &Action, t: &Target) -> (String, Option<String>) {
+    let what = format!("{} {}", role_name(&t.role), brief(&t.label));
+    let what = what.trim().to_string();
     let window = if t.window.is_empty() {
         String::new()
     } else {
-        format!(", window {}", t.window)
+        format!(", window {}", brief(&t.window))
     };
-    let place = format!("in {}{window}", t.app_name);
-    let text = a.text.as_deref().unwrap_or("");
+    let place = format!("in {}{window}", brief(&t.app_name));
     let s = match op {
-        Op::Type => format!("Type \"{text}\" in {what} {place}"),
-        Op::SetValue => format!("Set {what} to \"{text}\" {place}"),
-        Op::Select => format!("Choose \"{text}\" in {what} {place}"),
+        Op::Type => format!("Type this in {what} {place}"),
+        Op::SetValue => format!("Set {what} to this {place}"),
+        Op::Select => format!("Choose this in {what} {place}"),
         Op::Press => format!("Press {} {place}", a.key.as_deref().unwrap_or("")),
         Op::Click => format!("Click {what} {place}"),
         Op::DoubleClick => format!("Double-click {what} {place}"),
         Op::Toggle => format!("Switch {what} {place}"),
         _ => format!("Use {what} {place}"),
     };
-    if !listed(at(&CONSEQUENTIAL, "apps", "terminal"), &t.bundle_id) {
-        return s;
-    }
-    let typed = if op == Op::Type {
-        text.split(['\n', '\r']).next().unwrap_or("")
-    } else {
-        ""
+    let text = a.text.as_deref().unwrap_or("");
+    let runs = match op {
+        Op::Press => combo(a.key.as_deref().unwrap_or("")).1 == "return",
+        Op::Type | Op::SetValue => text.contains(['\n', '\r']),
+        _ => false,
     };
-    format!("{s}: runs \"{}{typed}\"", t.value.as_deref().unwrap_or(""))
+    if runs && listed(at(&CONSEQUENTIAL, "apps", "terminal"), &t.bundle_id) {
+        // A terminal's text is all it shows; what runs is its last line, prompt included.
+        let mut lines = t.value.as_deref().unwrap_or("").lines().rev();
+        let last = lines.find(|l| !l.trim().is_empty());
+        let line = format!("{}{text}", last.unwrap_or(""));
+        return match line.trim() {
+            "" => (
+                format!("{s}. It runs a line that ClickWing cannot read"),
+                None,
+            ),
+            line => (format!("{s}. It runs this line"), Some(visible(line))),
+        };
+    }
+    (s, (!text.is_empty()).then(|| visible(text)))
+}
+
+/// The driver's name for a role, as a person would say it.
+fn role_name(role: &str) -> &str {
+    match role {
+        "textfield" => "text field",
+        "textarea" => "text area",
+        "searchfield" => "search field",
+        "combobox" => "combo box",
+        "popupbutton" => "pop-up menu",
+        "menuitem" => "menu item",
+        "radiobutton" => "radio button",
+        other => other,
+    }
+}
+
+/// A name from the screen, for the sentence: one line, and not so long that it pushes the rest
+/// of the panel away. The middle is what goes, so a word at either end is still seen.
+fn brief(name: &str) -> String {
+    let name = visible(name);
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let chars: Vec<char> = words.join(" ").chars().collect();
+    if chars.len() <= 120 {
+        return chars.into_iter().collect();
+    }
+    let (head, tail) = (&chars[..80], &chars[chars.len() - 39..]);
+    head.iter().chain(&['…']).chain(tail).collect()
+}
+
+/// Text with nothing hidden in it: characters that do not show, or that change the direction of
+/// the text, appear by their code. The two joiners stay: emoji and some scripts need them.
+fn visible(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\n' | '\t' | '\u{200C}' | '\u{200D}' => c.to_string(),
+            c if c.is_control() || is_format(c) => format!("⟨U+{:04X}⟩", c as u32),
+            c => c.to_string(),
+        })
+        .collect()
 }
 
 /// Whole-word match against the consequential word list, on normalised text. A label with a

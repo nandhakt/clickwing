@@ -10,7 +10,7 @@ final class Model {
     struct Question {
         let text: String
         let choices: [String]
-        let reply: Reply
+        let reply: Reply<String?>
     }
 
     @ObservationIgnored let core: any CoreProtocol
@@ -30,8 +30,12 @@ final class Model {
     /// Why there is no answer, in ClickWing's words.
     private(set) var problem: String?
     private(set) var question: Question?
+    /// The trusted panel's question: consent, bringing an app forward, or a confirmation.
+    private(set) var asking: Asking?
 
     @ObservationIgnored var needsPerson: () -> Void = {}
+    /// `asking` is there, or gone.
+    @ObservationIgnored var askingChanged: () -> Void = {}
     @ObservationIgnored var shortcutChanged: () -> Void = {}
 
     init(core: any CoreProtocol, overlay: Overlay = Overlay()) {
@@ -40,7 +44,7 @@ final class Model {
         settingsRefused = core.settingsRefused()
     }
 
-    var state: State { question != nil ? .waiting : working ? .working : .idle }
+    var state: State { question != nil || asking != nil ? .waiting : working ? .working : .idle }
 
     // MARK: Settings
 
@@ -90,6 +94,7 @@ final class Model {
                 Result { try core.runTurn(text: text) }
             }.value
             reply(nil)
+            decide(.no)
             (working, stopping) = (false, false)
             overlay.end()
             switch result {
@@ -106,6 +111,7 @@ final class Model {
         core.stop()
         overlay.clearModel()
         reply(nil)
+        decide(.no)
     }
 
     func progress(_ line: String) {
@@ -124,6 +130,30 @@ final class Model {
         needsPerson()
     }
 
+    /// Opens the trusted panel. The turn waits for `decide`.
+    func put(_ asking: Asking) {
+        guard working, !stopping else { return asking.reply.give(.no) }
+        self.asking = asking
+        if case .confirm(let about) = asking.what, let window = about.window, let target = about.target {
+            overlay.ask(target.rect, in: window)
+        }
+        askingChanged()
+    }
+
+    func decide(_ decision: Asking.Decision) {
+        guard let asking else { return }
+        self.asking = nil
+        overlay.ask(nil)
+        askingChanged()
+        asking.reply.give(decision)
+    }
+
+    /// Adds an app to the allowed ones. False if that could not be saved.
+    func allow(_ app: AppEntry) -> Bool {
+        change { if !$0.allowed.contains(app) { $0.allowed.append(app) } }
+        return settings.allowed.contains(app)
+    }
+
     /// Answers the open question; nil dismisses it.
     func reply(_ text: String?) {
         question?.reply.give(text)
@@ -131,19 +161,33 @@ final class Model {
     }
 }
 
-/// One answer, from the main thread to the turn's thread, which waits for it.
-final class Reply: @unchecked Sendable {
-    private let given = DispatchSemaphore(value: 0)
-    private var answer: String?
+/// What the trusted panel asks. ClickWing's own words, but for the reason in a confirmation.
+struct Asking {
+    enum What {
+        case consent(app: String, bundleId: String)
+        case forward(app: String)
+        case confirm(Confirmation)
+    }
 
-    func give(_ answer: String?) {
+    enum Decision { case no, once, always }
+
+    let what: What
+    let reply: Reply<Decision>
+}
+
+/// One answer, from the main thread to the turn's thread, which waits for it.
+final class Reply<Answer: Sendable>: @unchecked Sendable {
+    private let given = DispatchSemaphore(value: 0)
+    private var answer: Answer?
+
+    func give(_ answer: Answer) {
         self.answer = answer
         given.signal()
     }
 
-    func wait() -> String? {
+    func wait() -> Answer {
         given.wait()
-        return answer
+        return answer!
     }
 }
 

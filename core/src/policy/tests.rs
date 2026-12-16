@@ -31,6 +31,7 @@ const FIELDS: &[&str] = &[
     "tier",
     "rule",
     "sentence",
+    "detail",
 ];
 
 fn cases() -> Vec<Table> {
@@ -127,8 +128,17 @@ fn run(c: &Table) -> Result<(), String> {
         ("allow", Decision::Allow { tier }) => {
             c.get("tier").and_then(Value::as_integer) == Some(*tier as i64)
         }
-        ("confirm", Decision::Confirm { rule, sentence }) => {
-            text("rule").as_deref() == Some(rule.as_str()) && same("sentence", sentence)
+        (
+            "confirm",
+            Decision::Confirm {
+                rule,
+                sentence,
+                detail,
+            },
+        ) => {
+            text("rule").as_deref() == Some(rule.as_str())
+                && same("sentence", sentence)
+                && same("detail", detail.as_deref().unwrap_or(""))
         }
         ("consent", Decision::AskConsent) => true,
         ("forward", Decision::AskForward) => true,

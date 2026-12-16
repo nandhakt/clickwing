@@ -21,6 +21,8 @@ final class Overlay {
     private(set) var window: UInt32?
     /// Dry-run: what the steps would have acted on.
     private(set) var targets: [Mark] = []
+    /// What the confirmation panel asks about.
+    private(set) var asked: Mark?
     /// What the model drew.
     private(set) var shapes: [Mark] = []
     /// Where the windows above are now. One that is closed, minimised or on another space is
@@ -39,14 +41,14 @@ final class Overlay {
     // MARK: The turn
 
     func begin() {
-        (working, app, window, targets, shapes) = (true, nil, nil, [], [])
+        (working, app, window, targets, shapes, asked) = (true, nil, nil, [], [], nil)
         update()
     }
 
     /// The model's drawings go when the turn ends. Dry-run's targets stay to be looked at, until
     /// the request panel is closed or the next turn starts.
     func end() {
-        (working, app, window, shapes) = (false, nil, nil, [])
+        (working, app, window, shapes, asked) = (false, nil, nil, [], nil)
         update()
     }
 
@@ -57,9 +59,19 @@ final class Overlay {
     }
 
     func target(_ rect: CGRect, in window: UInt32) {
-        guard working, let frame = frameOf(window) else { return }
-        targets.append(Mark(window: window, offset: rect.offsetBy(dx: -frame.minX, dy: -frame.minY)))
+        guard working, let mark = mark(rect, in: window) else { return }
+        targets.append(mark)
         update()
+    }
+
+    /// The confirmation's target, while its panel is open; nil once it is answered.
+    func ask(_ rect: CGRect?, in window: UInt32 = 0) {
+        asked = rect.flatMap { mark($0, in: window) }
+        update()
+    }
+
+    private func mark(_ rect: CGRect, in window: UInt32) -> Mark? {
+        frameOf(window).map { Mark(window: window, offset: rect.offsetBy(dx: -$0.minX, dy: -$0.minY)) }
     }
 
     func clearTargets() {
@@ -97,7 +109,7 @@ final class Overlay {
 
     /// Looks again at where every window is.
     func follow(ours: [CGRect] = []) {
-        let ids = Set([window].compactMap(\.self) + (targets + shapes).map(\.window))
+        let ids = Set([window].compactMap(\.self) + (targets + shapes + [asked].compactMap(\.self)).map(\.window))
         let now = ids.reduce(into: [:]) { $0[$1] = frameOf($1) }
         if now != frames { frames = now }
         if ours != self.ours { self.ours = ours }

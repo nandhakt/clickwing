@@ -1,5 +1,5 @@
 use super::*;
-use crate::session::Facts;
+use crate::session::{Confirmation, Consent, DefaultButton, Facts};
 
 #[derive(Clone)]
 struct Nobody;
@@ -8,14 +8,14 @@ impl Shell for Nobody {
     fn identify(&self, _: &str) -> Option<(String, String)> {
         None
     }
-    fn consent(&mut self, _: &str, _: &str) -> bool {
+    fn consent(&mut self, _: &str, _: &str, _: &str) -> Consent {
+        Consent::NotNow
+    }
+    fn confirm(&mut self, _: &Confirmation) -> bool {
         false
     }
-    fn confirm(&mut self, _: &str) -> bool {
-        false
-    }
-    fn is_default_button(&self, _: &str, _: &Facts) -> bool {
-        true
+    fn default_button(&self, _: &str, _: &Facts) -> DefaultButton {
+        DefaultButton::This
     }
     fn activate(&mut self, _: &str) -> bool {
         false

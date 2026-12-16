@@ -67,7 +67,7 @@ core/                   Rust crate clickwing-core: src/app.rs is what the Mac ap
                         src/tools.rs validates each tool call and hands it to the session (M9)
 bridge/                 Rust binary clickwing-mcp: relays Claude Code's MCP messages to the socket, no logic (M7)
 ffi/                    Rust crate clickwing-ffi: the UniFFI layer between core/ and mac/, no logic (M12)
-mac/                    the Xcode project, ClickWing.app (M12): App/ (menu bar, the shell the core calls), Panels/, Overlay/ (M13), Design/
+mac/                    the Xcode project, ClickWing.app (M12): App/ (menu bar, the shell the core calls), Panels/ (TrustedPanel.swift asks for consent and confirmation, M14), Overlay/ (M13), Design/
                         (Tokens.swift is generated; Metrics.swift holds ClickWing's own layout), ClickWingTests/
 cli/                    test only: clickwing-cli, the scripted shell that runs fixture/scenarios/ (M6) and fixture/tasks/ (M9)
 scripts/                check-driver-door.sh: rule 1; check-design.sh: rule 6, with check-contrast; gen-tokens writes Tokens.swift and the colours
@@ -77,8 +77,8 @@ docs/                   PHASE0.md: what phase 0 found, the two manual checks inc
 schema/                 tools.json: the four tools, copied from the spec's Tool contract (a test keeps them equal)
 prompts/                planner.md, the one system prompt (M9)
 policy/                 the gate's rules (consequential, shortcuts, protected) and cases.toml, its table of cases
-fixture/                FixtureApp/ (the test window, built as FixtureApp and FixtureNotes), TargetProbe/ (the test stand-in
-                        for the app's probe), pages/ (hostile web pages),
+fixture/                FixtureApp/ (the test window, built as FixtureApp and FixtureNotes), TargetProbe/ (the app's
+                        probe as a program), PostInput/ (AT-08's other program), panel-check.py (the checks that need a person's clicks), pages/ (hostile web pages),
                         scenarios/ (one TOML file per check), tasks/ (requests for a real engine: AT-03, AT-13),
                         policy-overlay.toml (the test policy), ollama-recorder.py (measures a local model's run)
 specs/                  the build spec and its one-page summary
@@ -94,6 +94,7 @@ third_party/            agent-desktop.lock (the pinned driver), its usage guide,
 | `make dev` | Builds the app (Debug) and opens it. To keep the Accessibility grant from build to build, name a signing identity in `mac/Local.xcconfig`, which git ignores (see `mac/ClickWing.xcconfig`). The app can act only if the pinned driver is unpacked, as for `make test-integration` |
 | `make screenshots` | Every panel and Settings section, light and dark, in `build/screenshots/`. Switches look grey there: macOS draws them so in a window that is not in front |
 | `make test-integration` | Builds FixtureApp, runs every ignored test (the ones that need Accessibility, AT-06 among them), then every scenario in `fixture/scenarios/`. Sends real key events (AT-29), so nobody may use the Mac while it runs. Needs Accessibility for the app running it, `SIGN_ID` set to the hash of a codesigning identity with a team (for AT-14), no FixtureApp already open, and the pinned driver unpacked in `build/agent-desktop/<version>/aarch64/` (archive name and hashes in `third_party/agent-desktop.lock`). Must pass on the dedicated Mac before a release and whenever the pin changes |
+| `make panel-check` | AT-07, AT-08, AT-19, AT-29 and Safari through the app's real panels, which only a person's own clicks and keys can answer. Builds and opens the app and the fixture apps, runs a stand-in model on loopback, and says what to do and what passed. No plan or key is used. It posts made-up clicks and keys at the panel (AT-08), with FixtureNotes in front. Needs Accessibility for the terminal running it and for ClickWing, and the pinned driver. For the maintainer; an agent cannot run it |
 | `make test-engine` | AT-03, AT-13 and AT-16 on a real engine: has it carry out each request in `fixture/tasks/`. By default the person's own Claude Code (needs a signed-in `claude` on `PATH`); `CLICKWING_ENGINE=anthropic`, `openai` or `openrouter` uses the key saved for that engine (below) and prints the tokens each task used, and `ollama` a local Ollama (ClickWing sets the context length itself; do not set `OLLAMA_CONTEXT_LENGTH`); `CLICKWING_MODEL` names the model. Uses the maintainer's plan or a billed key, so CI and `make test-integration` never run it; ask before running it. Needs what `make test-integration` needs except `SIGN_ID` |
 | `fixture/FixtureApp/build.sh` | Builds `build/FixtureApp.app`, `build/FixtureNotes.app` and `build/TargetProbe` |
 
@@ -119,13 +120,15 @@ read -rs KEY && printf %s "$KEY" | cargo run -q -p clickwing-cli -- --store-key 
 | M9 Claude Code engine | Done. AT-03 (10 of 10) and AT-13 pass on Claude Code with `make test-engine` (`DECISIONS.md`, D19) |
 | M10 API-key and Ollama engines, keys in Keychain | Done. AT-24 passes on the build Mac. AT-03 on Anthropic: 10 of 10 with `claude-sonnet-5-5`. Local models are Experimental and off by default: AT-03 on Ollama was run and reported, not passed (`DECISIONS.md`, D21) |
 | M11 Conformance check and per-turn limits | Done. AT-16 and AT-20 pass (`DECISIONS.md`, D22) |
-| M12 Menu bar, request panel, settings | Done. AT-01 (through the panel, with a stand-in model) and AT-18 pass on the build Mac (`DECISIONS.md`, D23). Until M14 the panels that ask do not exist, so an app must be allowed in Settings first and a step that needs confirmation is refused |
+| M12 Menu bar, request panel, settings | Done. AT-01 (through the panel, with a stand-in model) and AT-18 pass on the build Mac (`DECISIONS.md`, D23). |
 | M13 Overlay, working indicator, `annotate`, Dry-run drawing | Done. AT-02 passes on the build Mac, with a stand-in model (`DECISIONS.md`, D24). The pill names the menu bar's Stop until M15 adds the double Escape |
-| M14 to M23 | Not started. M8 was removed with Codex |
+| M14 Consent, confirmation and bring-forward panels, hardware-only input, `TargetProbe` | Built; unit tests and the sheet scenario pass. Waiting on the maintainer's `make panel-check` for AT-07, AT-08, AT-19, AT-29 and Safari with real clicks (`DECISIONS.md`, D25) |
+| M15 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 
 - **The bundle ID's domain**, before M22.
+- **`make panel-check`**, to finish M14.
 
 Owed before M23 (`DECISIONS.md`, D21): AT-03 once more on the local model, then remove it and stop Ollama.
 

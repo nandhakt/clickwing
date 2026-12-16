@@ -20,7 +20,9 @@ use clickwing_core::engines::api::{self, Api, ApiConfig, ApiEngine, Key};
 use clickwing_core::engines::claude_code::{self, ClaudeCode, Config, TOOLS};
 use clickwing_core::engines::{Engine, Status, TurnEnd, keys};
 use clickwing_core::policy::{Op, Settings};
-use clickwing_core::session::{Facts, Request, Session, Shell};
+use clickwing_core::session::{
+    Confirmation, Consent, DefaultButton, Facts, Request, Session, Shell,
+};
 use clickwing_core::tools::SessionTools;
 use serde_json::Value;
 use std::cell::Cell;
@@ -57,15 +59,22 @@ impl Shell for Scripted {
     fn identify(&self, app: &str) -> Option<(String, String)> {
         bundle_id(app).map(|b| (b, TEAM.into()))
     }
-    fn consent(&mut self, _: &str, _: &str) -> bool {
-        self.consent
+    fn consent(&mut self, _: &str, _: &str, _: &str) -> Consent {
+        if self.consent {
+            Consent::Session
+        } else {
+            Consent::NotNow
+        }
     }
-    fn confirm(&mut self, _: &str) -> bool {
+    fn confirm(&mut self, _: &Confirmation) -> bool {
         self.confirm
     }
-    // ponytail: no TargetProbe yet (M14); the sheet's Send is caught by its label.
-    fn is_default_button(&self, _: &str, _: &Facts) -> bool {
-        false
+    fn default_button(&self, app: &str, f: &Facts) -> DefaultButton {
+        match probe(app, f).0.as_str() {
+            "no" => DefaultButton::No,
+            "window" => DefaultButton::InWindow,
+            _ => DefaultButton::This,
+        }
     }
     fn activate(&mut self, bundle_id: &str) -> bool {
         let ok = Command::new("/usr/bin/open")
@@ -73,14 +82,8 @@ impl Shell for Scripted {
             .status();
         ok.is_ok_and(|s| s.success()) && front_becomes(bundle_id)
     }
-    /// The test stand-in for the app's TargetProbe, built by fixture/FixtureApp/build.sh.
     fn is_rich_text(&self, app: &str, f: &Facts) -> bool {
-        let (Some(pid), Some([x, y, w, h])) = (pids(app).pop(), f.frame) else {
-            return false;
-        };
-        let at = [(x + w / 2.0).to_string(), (y + h / 2.0).to_string()];
-        let out = Command::new("build/TargetProbe").arg(pid).args(at).output();
-        out.is_ok_and(|o| o.stdout.starts_with(b"rich"))
+        probe(app, f).1
     }
     fn ask(&mut self, _: &str, _: &[String]) -> Option<String> {
         self.answer.clone()
@@ -108,6 +111,18 @@ impl Shell for Scripted {
         }
         now
     }
+}
+
+/// The app's own TargetProbe, as a program, built by fixture/FixtureApp/build.sh: what it finds
+/// about the default button, and whether the element is rich text.
+fn probe(app: &str, f: &Facts) -> (String, bool) {
+    let pid = pids(app).pop().unwrap_or_default();
+    let frame = f.frame.unwrap_or_default().map(|n| n.to_string());
+    let mut run = Command::new("build/TargetProbe");
+    let out = run.args([&pid, &f.role]).args(frame).output();
+    let out = String::from_utf8(out.expect("build/TargetProbe runs").stdout).unwrap();
+    let (default, rich) = out.trim().split_once(' ').expect("two words");
+    (default.into(), rich == "rich")
 }
 
 /// The frontmost app's bundle ID, from LaunchServices.
@@ -349,7 +364,7 @@ fn scenario(
             s.shell.steal_after_forward = bool_or(step, "steal_after_forward", false);
             // No step may leave another app in front (Background mode).
             let was = front();
-            let mut note = None;
+            let (mut note, mut rule) = (None, None);
             let status = match str_or(step, "op", "") {
                 "new_turn" => {
                     s.begin_turn();
@@ -382,10 +397,12 @@ fn scenario(
                         text: field("text"),
                         key: field("key"),
                         direction: field("direction"),
+                        reason: None,
                     };
                     s.shell.steal.set(bool_or(step, "steal_front", false));
                     let r = s.act(&[req]);
                     note = r.results[0].note;
+                    rule = r.results[0].rule.clone();
                     if let Some(t) = r.tree {
                         tree = t.tree;
                         seen.push_str(&tree.to_string());
@@ -402,6 +419,11 @@ fn scenario(
             let want = step.get("note").and_then(|v| v.as_str());
             if note != want {
                 return Err(at(format!("expected note {want:?}, got {note:?}")));
+            }
+            if let Some(want) = step.get("rule").and_then(|v| v.as_str())
+                && rule.as_deref() != Some(want)
+            {
+                return Err(at(format!("expected rule {want}, got {rule:?}")));
             }
             if front() != was {
                 return Err(at(format!("the front moved from {was:?} to {:?}", front())));

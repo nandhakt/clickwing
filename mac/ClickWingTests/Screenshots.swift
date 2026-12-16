@@ -39,7 +39,7 @@ struct Screenshots {
         let asking = model { $0.during = { Thread.sleep(forTimeInterval: 3) } }
         asking.send("Rename the report")
         asking.progress("Reading Finder")
-        asking.ask(.init(text: "There are two reports. Which one?", choices: ["Report May", "Report June"], reply: Reply()))
+        asking.ask(.init(text: "There are two reports. Which one?", choices: ["Report May", "Report June"], reply: Reply<String?>()))
         try await shoot("panel-4-question", RequestView(model: asking))
 
         let failed = model {
@@ -89,6 +89,24 @@ struct Screenshots {
                 Shape(kind: .checklist, window: 1, place: element(24, 190, 0, 0), text: "To do", items: ["Give it a title", "Write the note", "Save it"]),
             ])
         }
+    }
+
+    /// The consent, bring-forward and confirmation panels, settled.
+    @Test func trusted() async throws {
+        func shot(_ name: String, _ what: Asking.What, ignored: Bool = false) async throws {
+            let status = TrustedPanel.Status(ready: true, left: { if case .confirm = what { 24 } else { nil } }(), ignored: ignored)
+            try await shoot("trusted-\(name)", TrustedView(what: what, status: status, provider: "Anthropic", local: false))
+        }
+        func confirm(_ sentence: String, _ detail: String? = nil, _ reason: String? = nil) -> Asking.What {
+            .confirm(Confirmation(sentence: sentence, detail: detail, reason: reason, window: nil, target: nil))
+        }
+        try await shot("1-consent", .consent(app: "TextEdit", bundleId: "com.apple.TextEdit"))
+        try await shot("2-forward", .forward(app: "Safari"))
+        try await shot("3-confirm", confirm("Click button Send in Mail, window Re: Q4 invoice", nil, "The reply is written and addressed to Maya."))
+        try await shot("4-confirm-text", confirm("Type this in text field Message in Slack, window Design", "The Q4 invoice is paid.\nThanks for waiting!", "You asked me to tell the team."))
+        try await shot("5-confirm-terminal", confirm("Press return in Terminal, window build. It runs this line", "% rm -rf build"))
+        try await shot("6-confirm-long", confirm("Type this in text area in TextEdit, window Untitled", Array(repeating: "A long text can be scrolled, so all of it can be read before it is typed.", count: 14).joined(separator: "\n")))
+        try await shot("7-ignored", confirm("Click button Delete All in Notes, window Notes"), ignored: true)
     }
 
     @Test func settings() async throws {

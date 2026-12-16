@@ -19,6 +19,8 @@ enum Metrics {
     static let tabsWidth: CGFloat = 212
     static let panelWidth: CGFloat = 560
     static let panelTextHeight: CGFloat = 260
+    static let trustedWidth: CGFloat = 480
+    static let trustedIcon: CGFloat = 40
     static let settingsWidth: CGFloat = 780
     static let settingsHeight: CGFloat = 600
 }

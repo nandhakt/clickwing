@@ -1,7 +1,7 @@
 # ClickWing. `make test` is what CI runs; run it before every commit.
 # Needs: a Mac with the Xcode in .github/workflows/ci.yml, the Rust toolchain in
 # rust-toolchain.toml, gitleaks and cargo-deny.
-.PHONY: test secrets-scan door design fmt lint unit deny mac dev screenshots test-integration test-engine
+.PHONY: test secrets-scan door design fmt lint unit deny mac dev screenshots test-integration panel-check test-engine
 
 test: secrets-scan door design fmt lint unit deny mac
 
@@ -23,6 +23,7 @@ lint:
 unit:
 	cargo test --workspace --locked
 	fixture/ollama-recorder.py --self-test
+	fixture/panel-check.py --self-test
 
 deny:  ## advisories, licences, crate sources
 	cargo deny check
@@ -48,6 +49,13 @@ test-integration:
 	fixture/FixtureApp/build.sh
 	cargo test --workspace --locked -- --ignored
 	cargo run -q -p clickwing-cli --locked -- $(DRIVER) fixture/scenarios/*.toml
+
+# The trusted panels, which only a person can answer: AT-07, AT-08, AT-19, AT-29 and Safari. It
+# posts made-up clicks and keys at the panel (AT-08), so nobody else may use the Mac meanwhile.
+panel-check: dev
+	fixture/FixtureApp/build.sh
+	swiftc -swift-version 5 -target arm64-apple-macos26.0 fixture/PostInput/main.swift -o build/PostInput
+	fixture/panel-check.py
 
 # AT-03 and AT-13 on a real engine, so never run by CI or by test-integration. By default the
 # person's own Claude Code (uses their plan; needs a signed-in claude). CLICKWING_ENGINE=anthropic,

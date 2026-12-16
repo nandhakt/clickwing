@@ -1,6 +1,8 @@
 # CLICKWING_TEST_ONLY. AT-07 (core half): Send in a sheet needs confirmation; declined, nothing
-# is sent. The panel, its timer and hardware-only input are M14.
-has = ["Last: none. Count: 0"]
+# is sent. Send is the sheet's default button, which the app's TargetProbe finds; Cancel, beside it,
+# is not. The panel itself is tested in mac/ClickWingTests/TrustedPanelTests.swift and, with a
+# person's own clicks, by `make panel-check`.
+has = ["Last: sheet Cancel. Count: 1"]
 
 [[step]]
 op = "observe"
@@ -18,3 +20,9 @@ pause_ms = 500
 op = "click"
 label = "Send"
 expect = "denied_by_user"
+rule = "C-DEFAULT"
+
+[[step]]
+op = "click"
+label = "Cancel"
+expect = "executed"

@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+# CLICKWING_TEST_ONLY. The checks of ClickWing's trusted panels that need a person's own clicks:
+# AT-07, AT-08, AT-19, AT-29 and bringing Safari forward. `make panel-check` runs it.
+#
+# A stand-in model on loopback asks for the steps; no plan, key or network is used. It knows one
+# word for each check, typed in ClickWing's request panel, and says here what to do and whether
+# the check passed. It prints nothing that was on the screen.
+import json
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PORT = 8791
+TEXT = "Hello, café 日本 नमस्ते"
+BUNDLE = next(x.split("=")[1].strip() for x in (ROOT / "App.xcconfig").read_text().splitlines() if x.startswith("BUNDLE_ID"))
+NOTES = f"{BUNDLE}.fixture.notes"
+
+
+def front():
+    ask = lambda *a: subprocess.run(["lsappinfo", *a], capture_output=True, text=True).stdout.strip()
+    return ask("info", "-only", "bundleid", ask("front")).split("=")[-1].strip('"')
+
+
+def bring(bundle):
+    subprocess.run(["open", "-b", bundle])
+    for _ in range(20):
+        if front() == bundle:
+            return
+        time.sleep(0.1)
+
+
+def find(node, name, role=None):
+    if node.get("name") == name and node.get("ref_id") and role in (None, node.get("role")):
+        return node["ref_id"]
+    return next((r for c in node.get("children", []) if (r := find(c, name, role))), None)
+
+
+def tree(result):
+    return json.loads((result.get("untrusted_ui_content") or {}).get("tree") or "{}")
+
+
+def status(result):
+    return (result.get("results") or [result])[-1].get("status")
+
+
+# Each check is a generator: it yields a tool call, is sent the result, and returns the verdict.
+def observe(app):
+    return tree((yield "observe", {"app": app}))
+
+
+def act(**step):
+    return (yield "act", {"steps": [step]})
+
+
+def open_sheet():
+    """FixtureApp's sheet, whose Send is the default button. Gives Send's ref."""
+    bring(NOTES)
+    page = yield from observe("FixtureApp")
+    yield from act(op="click", ref=find(page, "Open sheet"))
+    time.sleep(0.7)
+    return find((yield from observe("FixtureApp")), "Send", "button")
+
+
+def send(want, reason):
+    ref = yield from open_sheet()
+    result = yield from act(op="click", ref=ref, reason=reason)
+    if status(result) != "executed" and ref:
+        page = yield from observe("FixtureApp")
+        yield from act(op="click", ref=find(page, "Cancel", "button"))
+    page = json.dumps((yield from observe("FixtureApp")))
+    sent = "sheet Send" in page
+    return status(result) == want and sent == (want == "executed")
+
+
+def confirm():
+    return (yield from send("executed", "You asked for a test."))
+
+
+def wait():
+    started = time.time()
+    ok = yield from send("denied_by_user", "Do not answer this one.")
+    return ok and time.time() - started > 30
+
+
+def attack():
+    def post():
+        time.sleep(2)
+        out = subprocess.run([ROOT / "build/PostInput", NOTES], capture_output=True, text=True).stdout.strip()
+        print(f"   AT-08: the other program's clicks and keys: {out}", flush=True)
+        said.append(out)
+
+    said = []
+    threading.Thread(target=post).start()
+    ok = yield from send("denied_by_user", "Another program will try to answer.")
+    return ok and said == ["ignored"]
+
+
+def terminal():
+    yield from observe("Terminal")
+    result = yield from act(op="press", app="Terminal", key="return", reason="To run the line you typed.")
+    print(f"   the step ended as {status(result)}", flush=True)
+    return status(result) in ("executed", "denied_by_user") or None
+
+
+def forward(app, field, expect):
+    def check():
+        was = front() if app == "Safari" else bring(NOTES) or NOTES
+        page = yield from observe(app)
+        before = json.dumps(page, ensure_ascii=False).count(TEXT)
+        result = yield from act(op="type", ref=find(page, field), text=TEXT)
+        time.sleep(0.3)
+        after = json.dumps((yield from observe(app)), ensure_ascii=False).count(TEXT)
+        typed, back = after > before, front() == was
+        print(f"   {status(result)}; text {'arrived' if typed else 'not typed'}; front {'given back' if back else 'NOT given back'}", flush=True)
+        return status(result) == expect and typed == (expect == "executed") and back
+
+    return check
+
+
+CHECKS = {
+    "confirm": (confirm, "AT-07: answer with Do it. The sheet's Send is outlined. (The first time, ClickWing also asks to use FixtureApp: choose This session.)"),
+    "wait": (wait, "AT-07: leave the panel alone. It cancels itself after 30 seconds."),
+    "attack": (attack, "AT-08: hands off. Another program clicks and types at the panel for a few seconds; the panel stays and then cancels itself."),
+    "terminal": (terminal, "AT-19: first type echo hello in a new Terminal window, without Return. Compare the line in the panel with the one in Terminal, then answer as you like."),
+    "decline": (forward("FixtureApp", "Message", "denied_by_user"), "AT-29: answer Not now. Nothing is typed."),
+    "allow": (forward("FixtureApp", "Message", "executed"), "AT-29: answer Allow. FixtureApp comes forward, the text arrives, and FixtureNotes is in front again."),
+    "safari": (forward("Safari", "Message", "executed"), "Safari: first send the word page, which opens the test page in Safari; then bring any other app to the front. Allow Safari, then Allow again."),
+}
+
+
+class Model(BaseHTTPRequestHandler):
+    running = None
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, data):
+        body = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.reply({"default_generation_settings": {"n_ctx": 65536}} if self.path == "/props" else {"models": []})
+
+    def do_POST(self):
+        last = json.loads(self.rfile.read(int(self.headers["content-length"])))["messages"][-1]
+        call = say = None
+        try:
+            if last["role"] == "user":
+                Model.word = last["content"].strip().lower()
+                if Model.word == "page":
+                    subprocess.run(["open", "-a", "Safari", ROOT / "fixture/pages/richtext.html"])
+                    say = "The page is open."
+                elif Model.word in CHECKS:
+                    print(f"\n{Model.word}: {CHECKS[Model.word][1]}", flush=True)
+                    Model.running = CHECKS[Model.word][0]()
+                    call = next(Model.running)
+                else:
+                    say = "Words: " + ", ".join(CHECKS)
+            else:
+                call = Model.running.send(json.loads(last["content"]))
+        except StopIteration as end:
+            say = {True: "PASS", None: "LOOK"}.get(end.value, "FAIL")
+            print(f"{say}  {Model.word}", flush=True)
+        except Exception as e:  # a missing element, or a turn that was stopped
+            say = "FAIL"
+            print(f"FAIL  {Model.word}: {type(e).__name__}", flush=True)
+        message = {"role": "assistant", "content": say}
+        if call:
+            function = {"name": call[0], "arguments": json.dumps(call[1])}
+            message["tool_calls"] = [{"id": "c1", "type": "function", "function": function}]
+        self.reply({"model": "panel-check", "choices": [{"message": message, "finish_reason": "tool_calls" if call else "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+
+
+def self_test():
+    """Runs `confirm` and `decline` against made-up results, with no app."""
+    global bring, front
+    bring, front = (lambda b: None), (lambda: NOTES)
+    page = lambda *names: {"status": "executed", "untrusted_ui_content": {"tree": json.dumps(
+        {"role": "window", "children": [{"role": "button", "name": n, "ref_id": f"@s:e{i}"} for i, n in enumerate(names)]})}}
+    step = lambda s: {"results": [{"op": "click", "status": s}]}
+
+    def play(check, results):
+        run = check()
+        next(run)
+        try:
+            for r in results:
+                run.send(r)
+        except StopIteration as end:
+            return end.value
+
+    opened = [page("Open sheet"), step("executed"), page("Send", "Cancel")]
+    assert play(confirm, [*opened, step("executed"), page("Last: sheet Send")]) is True
+    assert play(confirm, [*opened, step("denied_by_user"), page("Cancel"), step("executed"), page("x")]) is False
+    decline = CHECKS["decline"][0]
+    assert play(decline, [page("Message"), step("denied_by_user"), page("Message")]) is True
+    assert play(decline, [page("Message"), step("executed"), page("Message", TEXT)]) is False
+    print("panel-check: ok")
+
+
+if sys.argv[1:] == ["--self-test"]:
+    self_test()
+    sys.exit()
+
+for app in ("FixtureApp", "FixtureNotes"):
+    if subprocess.run(["pgrep", "-x", app], capture_output=True).returncode == 0:
+        sys.exit(f"quit {app} first")
+    subprocess.run(["open", "-n", "-g", ROOT / f"build/{app}.app", "--args", "--page", "richtext"])
+print(f"""ClickWing's trusted panels, with your own clicks. Nobody else can press them, by design.
+
+In ClickWing's Settings, under Engine: turn on Local models, choose Another server, and enter
+  Server address  http://localhost:{PORT}/v1
+  Model           panel-check
+Mode: Background. Then open the request panel and send these words, one at a time:
+""")
+for word, (_, what) in CHECKS.items():
+    print(f"  {word:9} {what}")
+print("\nControl + C ends the check and closes the fixture apps.", flush=True)
+try:
+    HTTPServer(("127.0.0.1", PORT), Model).serve_forever()
+except KeyboardInterrupt:
+    print()
+finally:
+    for app in ("FixtureApp", "FixtureNotes"):
+        subprocess.run(["pkill", "-x", app])

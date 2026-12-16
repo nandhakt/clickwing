@@ -6,6 +6,9 @@ final class OverlayWindows {
     /// Where ClickWing's own panels go: the overlay never covers them.
     static let above = NSWindow.Level(NSWindow.Level.statusBar.rawValue + 1)
 
+    /// The trusted panel: nothing of ClickWing's covers it either.
+    static let trusted = NSWindow.Level(above.rawValue + 1)
+
     private let overlay: Overlay
     private var panels: [NSPanel] = []
     private var following: Timer?

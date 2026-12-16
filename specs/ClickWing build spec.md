@@ -174,9 +174,9 @@ Rules live in versioned data files under `policy/` so they can be reviewed and t
 
 - **Label.** The target's title or accessibility description matches the consequential word list: send, submit, post, publish, pay, buy, order, delete, remove, erase, empty, discard, transfer, share, invite, sign, install, uninstall, allow, grant, authorize, sign out, reset, merge, deploy, confirm. Menu items are matched the same way. The list ships with translations for the system languages.
 - **Normalised before matching.** The label, the description and the word list are normalised the same way: Unicode NFKC, format characters (category Cf, which includes zero-width characters and bidi overrides) removed, Cyrillic and Greek letters that look Latin mapped to Latin, case folded, white space collapsed. Words match whole on the normalised text. Text inside a right-to-left override is also matched as it is displayed (reversed), so a label that reads "Delete" on screen matches whatever its stored order. There is no prefix or substring matching: "Resend" is in the list in its own right, and "Reorder" is not caught by "order".
-- **Default button.** The default button of any sheet, dialog or alert, whatever its label. This covers languages and wordings the list misses. The driver does not report this fact, so it comes from `TargetProbe` (see Target facts).
+- **Default button.** The default button of any window, sheet, dialog or alert, whatever its label. (The driver reports some dialogs, such as TextEdit's Open dialog, as plain windows.) This covers languages and wordings the list misses. The driver does not report this fact, so it comes from `TargetProbe` (see Target facts).
 - **Return key.** Return or Enter, with or without modifiers, in terminal, mail and messaging apps, and in any browser text field other than the address bar.
-- **Terminal lines.** Every Return in a terminal app. The panel shows the exact line that will run.
+- **Terminal lines.** Every Return in a terminal app. The panel shows the exact line that will run, and says so if the line cannot be read.
 - **Address bar.** Return after the model typed a URL that has a query string or fragment, or is longer than 64 characters. Short addresses and search terms are tier 1.
 - **Shortcuts.** A fixed table, for example Command + Delete, Command + Shift + Delete, Command + Q, Command + Return.
 - **System Settings.** Any edit there.
@@ -192,7 +192,7 @@ Rules live in versioned data files under `policy/` so they can be reviewed and t
 
 ### Per-app consent
 
-The first time a turn needs to read or act in an app, a panel asks: Not now, This session, or Always. The answer is stored against the app's bundle ID and signing team, so a look-alike app does not inherit it. Without an app named, `observe` reads only the focused window of the frontmost app.
+The first time a turn needs to read or act in an app, a panel asks: Not now, This session, or Always. "This session" lasts until ClickWing quits; "Always" adds the app to the allowed apps in Settings. The answer is stored against the app's bundle ID and signing team, so a look-alike app does not inherit it, and the panel shows the bundle ID. Without an app named, `observe` reads only the focused window of the frontmost app.
 
 ### Bringing an app forward to type
 
@@ -216,12 +216,13 @@ When bringing forward:
 
 ### Confirmation panel
 
-- It is its own window owned by the shell, above the overlay, and it takes clicks.
-- The gate writes its sentence from target facts: "Click button Send in Mail, window Re: Q4 invoice". Any text to be typed is shown in full.
+- It is its own window owned by the shell, above the overlay and the request panel, and it takes clicks. The consent and bring-forward panels are the same window with another question, and everything here about input holds for all three.
+- The gate writes its sentence from target facts: "Click button Send in Mail, window Re: Q4 invoice". Text to be typed, an option to be chosen and the exact terminal line are shown in full in a box of their own under it. Invisible and text-direction characters are shown by their code (`⟨U+202E⟩`), so the text cannot look like something else.
 - The model's stated reason appears smaller, under the label "Model says".
 - The real target is outlined on the overlay.
-- Do it is Command + Return or a click; Cancel is Escape or a click. Only hardware events count: events whose source process ID is not zero are ignored.
-- After 30 seconds without an answer the action is cancelled.
+- Do it is Command + Return or a click; Cancel is Escape or a click. Only hardware events count: events whose source process ID is not zero are ignored, and so is a press through the accessibility API, which comes with no event. VoiceOver users answer with the keys. The panel says when it has ignored something.
+- Do it, and every other answer that allows something, works half a second after the panel appears, so that a key or click already on its way does not answer it. Cancel works at once.
+- After 30 seconds without an answer the action is cancelled. The panel counts them down. The consent and bring-forward panels wait until they are answered or the turn is stopped.
 - While it is open the action queue is frozen.
 - The model receives `confirmed` or `denied_by_user`. Two denials end the turn.
 - There is no "always allow" for tier 3 in 1.0.
@@ -301,7 +302,7 @@ The gate needs role, label, frame, owning process, whether the field is secure a
 | Secure field | Snapshot, `states: ["secure"]`; the value is absent and typing is not offered |
 | Default button of a dialog | Not in the driver. `TargetProbe` |
 
-`TargetProbe` is required. It lives in the shell and asks the accessibility API about the element at the target's position: whether it is its window's default button, and whether a web text element is a text area or rich text editor (`AXTextArea` inside web content; the driver calls every web text element `textfield`). The core calls it before classifying any click on a button inside a sheet, dialog or alert, and before `type` or `set_value` on web content.
+`TargetProbe` is required. It lives in the shell and asks the accessibility API about the element at the target's position: whether it is the default button of its window or sheet, and whether a web text element is a text area or rich text editor (`AXTextArea` inside web content; the driver calls every web text element `textfield`). The core calls it before classifying a step on any element, and before `type` or `set_value` on web content. If it cannot find out, it gives the answer that asks the person.
 
 ### Modes
 
