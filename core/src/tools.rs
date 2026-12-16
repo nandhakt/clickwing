@@ -35,6 +35,7 @@ impl<S: Shell + Send + 'static> Tools for SessionTools<S> {
         }
         // ponytail: the lock is held for a whole call; M15's abort flag must not wait on it.
         let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        s.times.called();
         match name {
             "observe" => observe(&mut s, args),
             "act" => act(&mut s, args),

@@ -8,7 +8,7 @@ struct ModelTests {
     @Test func thePanelNamesTheModelThatAnsweredNotTheOneAskedFor() async throws {
         let core = FakeCore()
         core.saved.models = ["claude": "sonnet"]
-        core.answer = Answer(text: "Done: hello", isError: false, model: "model-that-answered")
+        core.answer = Answer(text: "Done: hello", isError: false, fast: false, model: "model-that-answered")
         let model = Model(core: core)
         model.send("  say hello ")
         #expect(model.state == .working && model.request == "say hello")
@@ -18,9 +18,23 @@ struct ModelTests {
         #expect(read.contains("Done: hello") && read.contains("AI"), "\(read)")
     }
 
+    @Test func anInstantCommandSaysThatNoModelWasUsed() async throws {
+        let core = FakeCore()
+        core.answer = Answer(text: "No model was used.", isError: false, fast: true, model: "")
+        let model = Model(core: core)
+        model.readAhead()
+        try await wait("the window") { core.readsAhead == 1 }
+        model.send("click Save")
+        model.readAhead() // not during a turn
+        try await wait("the end") { !model.working }
+        let read = spoken(RequestView(model: model)).map(\.text).joined(separator: "\n")
+        #expect(read.contains("Instant") && read.contains("No model was used."), "\(read)")
+        #expect(!read.contains("Answered by") && core.readsAhead == 1)
+    }
+
     @Test func aTurnThatEndsInAnErrorShowsClickWingsWordsAndNoAnswer() async throws {
         let core = FakeCore()
-        core.answer = Answer(text: "Stopped after 40 actions", isError: true, model: "m")
+        core.answer = Answer(text: "Stopped after 40 actions", isError: true, fast: false, model: "m")
         let model = Model(core: core)
         model.send("go on for ever")
         try await wait("the end") { !model.working }

@@ -253,14 +253,29 @@ impl Driver {
     }
 
     /// Reads an app's tree, or the region under `root`, a ref from the app's newest snapshot.
+    /// A tree too big for a model comes as its skeleton.
     pub fn snapshot(&mut self, app: &str, root: Option<&str>) -> Result<Snapshot, DriverError> {
+        self.read(app, root, MAX_TREE_TOKENS)
+    }
+
+    /// The whole tree, however big: for the fast path, which shows it to no model.
+    pub fn whole(&mut self, app: &str) -> Result<Snapshot, DriverError> {
+        self.read(app, None, usize::MAX)
+    }
+
+    fn read(
+        &mut self,
+        app: &str,
+        root: Option<&str>,
+        most: usize,
+    ) -> Result<Snapshot, DriverError> {
         if let Some(r) = root {
             self.current(r)?;
         }
         let started = Instant::now();
         let mut data = self.run(&snapshot_args(app, root, View::Full), None)?;
         let window = data["window"]["id"].as_str().unwrap_or("").to_string();
-        if tokens(&data["tree"]) > MAX_TREE_TOKENS {
+        if tokens(&data["tree"]) > most {
             data = self.run(&snapshot_args(app, root, View::Skeleton), None)?;
             // The driver can call its skeleton complete; to the model it never is.
             data["complete"] = false.into();
@@ -511,9 +526,9 @@ impl Driver {
 
     /// One line in the latency log, with the time added. Bundle IDs, counts and timings only,
     /// never screen content. A failed write never fails the step.
-    fn log(&self, mut line: Value) {
+    pub fn log(&self, mut line: Value) {
         line["ts"] = crate::log::now_ms().into();
-        let _ = crate::log::append_private(&self.latency_log, &line.to_string());
+        crate::log::add(&self.latency_log, &line);
     }
 }
 

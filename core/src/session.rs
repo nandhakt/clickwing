@@ -13,6 +13,8 @@ use crate::policy::{
     Action, Decision, MAX_ACTIONS, MAX_IDLE_SECS, Op, Refusal, Settings, Target, Turn, classify,
     is_format,
 };
+use crate::profile::Timings;
+use crate::router::{self, Command};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -22,6 +24,16 @@ use std::time::{Duration, Instant};
 
 const MAX_STEPS: usize = 8;
 const DENIALS_TO_END_TURN: u32 = 2;
+/// A window read ahead of the request is used, and kept, for this long (spec: Reading apps as text).
+pub const AHEAD: Duration = Duration::from_secs(2);
+
+const READ: Action = Action {
+    op: Op::Observe,
+    text: None,
+    key: None,
+};
+/// The code of a step that could not bring its app forward.
+const NOT_ACTIVATED: &str = "ACTIVATE";
 
 /// The person's answer about an app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +176,13 @@ pub struct ActResult {
     pub tree: Option<Snapshot>,
 }
 
+/// The front app's window, read before the request was sent.
+struct Ahead {
+    at: Instant,
+    bundle_id: String,
+    snap: Snapshot,
+}
+
 pub struct Session<S: Shell> {
     driver: Driver,
     pub shell: S,
@@ -186,6 +205,8 @@ pub struct Session<S: Shell> {
     last_input: Instant,
     denials: u32,
     overlay: Overlay,
+    ahead: Option<Ahead>,
+    pub times: Timings,
 }
 
 impl<S: Shell> Session<S> {
@@ -216,6 +237,8 @@ impl<S: Shell> Session<S> {
             last_input: Instant::now(),
             denials: 0,
             overlay: Overlay::default(),
+            ahead: None,
+            times: Timings::default(),
         })
     }
 
@@ -224,9 +247,16 @@ impl<S: Shell> Session<S> {
         helpers.join("agent-desktop")
     }
 
-    /// The person spoke or typed: a new turn starts with nothing on disk and fresh limits.
+    /// The person spoke or typed: a new turn starts with fresh limits, and with nothing on disk
+    /// but the window that was read ahead for it, if it is still the one in front.
     pub fn begin_turn(&mut self) {
-        self.end_turn();
+        let ahead = self.ahead.take();
+        let ahead = ahead.filter(|a| a.at.elapsed() < AHEAD);
+        match ahead.filter(|a| self.shell.frontmost().as_deref() == Some(&*a.bundle_id)) {
+            Some(a) => self.ahead = Some(a),
+            None => self.end_turn(),
+        }
+        self.times = Timings::default();
         (self.driver.stop, self.driver.hands) = (self.stop.clone(), self.hands.clone());
         self.turn = Turn::default();
         self.log.turn = now_ms();
@@ -237,15 +267,116 @@ impl<S: Shell> Session<S> {
 
     /// No screen content stays on disk after a turn (rule 3).
     pub fn end_turn(&mut self) {
+        self.ahead = None;
         let _ = self.driver.wipe();
         self.overlay.end_turn();
     }
 
+    /// One line in the latency log for the turn that has ended.
+    pub fn log_times(&self, engine: &str, fast: bool) {
+        self.driver
+            .log(self.times.line(self.log.turn, engine, fast));
+    }
+
+    /// Reads the front app's window before the request is there, so that a fast command need
+    /// not wait for it. Only an app that is already allowed: nobody is asked.
+    pub fn read_ahead(&mut self) {
+        self.begin_turn();
+        self.end_turn();
+        let at = Instant::now();
+        let Some(bundle_id) = self.shell.frontmost() else {
+            return;
+        };
+        let Some(app) = self.driver.app_name(&bundle_id) else {
+            return;
+        };
+        let Some(target) = self.app_target(&app) else {
+            return;
+        };
+        let allowed = classify(&READ, &target, &self.turn, &self.settings);
+        if !matches!(allowed, Decision::Allow { .. }) || self.decide(&READ, &target, false).is_err()
+        {
+            return;
+        }
+        // Another app of the same name could be the one that is read.
+        if target.bundle_id == bundle_id
+            && let Ok(snap) = self.driver.whole(&app)
+        {
+            self.ahead = Some(Ahead {
+                at,
+                bundle_id,
+                snap,
+            });
+        }
+    }
+
+    /// Deletes a window that was read ahead and that no request came for in time.
+    pub fn forget_ahead(&mut self) {
+        if self.ahead.as_ref().is_some_and(|a| a.at.elapsed() >= AHEAD) {
+            self.end_turn();
+        }
+    }
+
+    /// Carries out a request that the router knows, with no engine. None: it is the engine's, and
+    /// nothing has been done. The screen was read for the router alone, so it then counts as unread.
+    pub fn fast(&mut self, text: &str) -> Option<StepResult> {
+        let start = self.times.mark();
+        let command = router::parse(text);
+        self.times.route = self.times.since(start);
+        let done = self.run_fast(&command?);
+        if done.is_none() {
+            self.ahead = None;
+            let _ = self.driver.wipe();
+            self.turn.read_apps.clear();
+        }
+        done
+    }
+
+    fn run_fast(&mut self, command: &Command) -> Option<StepResult> {
+        let mut r = Request::default();
+        if let Command::Activate(app) = command {
+            let start = self.times.mark();
+            self.shell.identify(app)?;
+            self.times.route += self.times.since(start);
+            (r.op, r.app) = (Some(Op::Activate), Some(app.clone()));
+        } else {
+            let start = (self.times.sent, Duration::ZERO);
+            let ahead = self.ahead.as_ref().map(|a| a.snap.app.clone());
+            let app = ahead.or_else(|| self.frontmost_app())?;
+            let snap = match self.read_app(&app, None, true) {
+                Ok(snap) => snap,
+                Err(e) if e.status == Status::DriverError => return None,
+                Err(e) => return Some(e),
+            };
+            self.times.observe.push(self.times.since(start));
+            let start = self.times.mark();
+            match command {
+                Command::Scroll(direction) => {
+                    (r.op, r.direction) = (Some(Op::Scroll), Some(direction.to_string()));
+                    r.target = Some(router::scroll_area(&snap.tree)?);
+                }
+                Command::Click(label) => {
+                    r.op = Some(Op::Click);
+                    r.target = Some(router::named(&snap.tree, label)?);
+                }
+                Command::Press(key) => {
+                    (r.op, r.key) = (Some(Op::Press), Some(key.to_string()));
+                    r.app = Some(app);
+                }
+                Command::Activate(_) | Command::Stop => return None,
+            }
+            self.times.route += self.times.since(start);
+        }
+        let (result, _, _) = self.told_step(&r);
+        // The screen had changed, or the app is not running: nothing was done.
+        let undone =
+            result.status == Status::Stale || result.error.as_deref() == Some(NOT_ACTIVATED);
+        (!undone).then_some(result)
+    }
+
     /// `ask_user`. The person's answer is input from them, so the turn clock starts again.
     pub fn ask(&mut self, question: &str, choices: &[String]) -> Option<String> {
-        let answer = self.shell.ask(question, choices);
-        self.last_input = Instant::now();
-        answer
+        self.person(|shell| shell.ask(question, choices))
     }
 
     /// `annotate`, with arguments that `tools::validate` has passed. Err is why it is `invalid`,
@@ -347,16 +478,33 @@ impl<S: Shell> Session<S> {
     /// Reads an app, or the region under `root` (a ref from its newest tree), if the gate
     /// allows it. The app then counts as read for the caution rule.
     pub fn observe(&mut self, app: &str, root: Option<&str>) -> Result<Snapshot, StepResult> {
+        let start = self.times.mark();
+        let read = self.read_app(app, root, false);
+        self.times.observe.push(self.times.since(start));
+        read
+    }
+
+    /// `whole` is for the fast path: all of the tree, and the one read ahead if it is there.
+    fn read_app(
+        &mut self,
+        app: &str,
+        root: Option<&str>,
+        whole: bool,
+    ) -> Result<Snapshot, StepResult> {
+        let start = self.times.mark();
         let target = self.app_target(app).ok_or_else(|| plain(Status::Invalid))?;
-        let action = Action {
-            op: Op::Observe,
-            text: None,
-            key: None,
-        };
-        self.decide(&action, &target, false)?;
+        let decision = self.decide(&READ, &target, false);
+        self.times.gate.push(self.times.since(start));
+        decision?;
         self.working(app);
         self.shell.progress(&format!("Reading {}", shown(app)));
-        let snap = self.driver.snapshot(app, root).map_err(|e| match e {
+        let ahead = self.ahead.take().filter(|a| whole && a.snap.app == app);
+        let snap = match ahead {
+            Some(a) => Ok(a.snap),
+            None if whole => self.driver.whole(app),
+            None => self.driver.snapshot(app, root),
+        };
+        let snap = snap.map_err(|e| match e {
             DriverError::Stale { .. } => plain(Status::Stale),
             DriverError::Failed { code, .. } if code == STOPPED => plain(Status::Aborted),
             DriverError::Failed { code, .. } => StepResult {
@@ -380,12 +528,7 @@ impl<S: Shell> Session<S> {
         }
         let (mut results, mut tree, mut last_app) = (Vec::new(), None, None);
         for r in steps {
-            let label = r.target.as_deref().and_then(|t| self.driver.facts(t));
-            let label = label.map(|(_, f)| f.label.clone()).unwrap_or_default();
-            let (result, fresh, app) = self.step(r);
-            if let Some(line) = said(r, &label, app.as_deref(), result.status) {
-                self.shell.progress(&line);
-            }
+            let (result, fresh, app) = self.told_step(r);
             let went = matches!(result.status, Status::Executed | Status::Previewed);
             let stop = !went || result.tier == 3;
             results.push(result);
@@ -411,9 +554,23 @@ impl<S: Shell> Session<S> {
         ActResult { results, tree }
     }
 
+    /// One step, and its line in the request panel.
+    fn told_step(&mut self, r: &Request) -> (StepResult, Option<Snapshot>, Option<String>) {
+        let label = r.target.as_deref().and_then(|t| self.driver.facts(t));
+        let label = label.map(|(_, f)| f.label.clone()).unwrap_or_default();
+        let (result, fresh, app) = self.step(r);
+        if let Some(line) = said(r, &label, app.as_deref(), result.status) {
+            let start = self.times.mark();
+            self.shell.progress(&line);
+            self.times.feedback.push(self.times.since(start));
+        }
+        (result, fresh, app)
+    }
+
     /// One step: its target from the screen, the gate, then the driver.
     /// Returns the result, a fresh tree if one was taken, and the app touched.
     fn step(&mut self, r: &Request) -> (StepResult, Option<Snapshot>, Option<String>) {
+        let start = self.times.mark();
         // A ref not from its app's newest snapshot, or from an earlier turn, is stale.
         if r.target
             .as_ref()
@@ -463,7 +620,10 @@ impl<S: Shell> Session<S> {
         let focused = || self.driver.focused(&app).map(|(r, _)| r.to_string());
         let on = r.target.clone().or_else(focused);
         (self.on, self.reason) = (on.clone(), r.reason.as_deref().map(clean));
-        let (tier, rule, confirmed) = match self.decide(&action, &target, false) {
+        let decision = self.decide(&action, &target, false);
+        self.times.gate.push(self.times.since(start));
+        let start = self.times.mark();
+        let (tier, rule, confirmed) = match decision {
             Ok(d) => d,
             Err(refused) => return (refused, None, Some(app)),
         };
@@ -516,13 +676,14 @@ impl<S: Shell> Session<S> {
             }
             None if self.shell.activate(&target.bundle_id) => Ok(Ok(())),
             None => Ok(Err(DriverError::Failed {
-                code: "ACTIVATE".into(),
+                code: NOT_ACTIVATED.into(),
                 message: "could not bring the app forward".into(),
             })),
         };
         // Counted once it ran, so a second look by the gate sees the counts the first did.
         self.count();
         let note = front.and_then(|f| self.give_back_front(f, op, &target, started));
+        self.times.driver.push(self.times.since(start));
         let code = match &outcome {
             Ok(Err(DriverError::Failed { code, .. })) => code.as_str(),
             _ => "",
@@ -757,8 +918,10 @@ impl<S: Shell> Session<S> {
         confirmed: bool,
     ) -> Result<(u8, Option<String>, bool), StepResult> {
         loop {
+            let start = Instant::now();
             if self.shell.hold() {
                 self.last_input = Instant::now();
+                self.times.waited += start.elapsed();
             }
             self.turn.aborted |= self.stop.load(Ordering::SeqCst);
             self.turn.idle_secs = self.last_input.elapsed().as_secs() as u32;
@@ -783,11 +946,8 @@ impl<S: Shell> Session<S> {
                 }
                 Decision::AskConsent => {
                     let id = (t.bundle_id.clone(), t.team_id.clone());
-                    match self.shell.consent(&t.app_name, &id.0, &id.1) {
-                        Consent::NotNow => {
-                            self.last_input = Instant::now();
-                            return Err(self.denied(0, None));
-                        }
+                    match self.person(|shell| shell.consent(&t.app_name, &id.0, &id.1)) {
+                        Consent::NotNow => return Err(self.denied(0, None)),
                         Consent::Session => {
                             let mut granted =
                                 self.granted.lock().unwrap_or_else(|p| p.into_inner());
@@ -795,13 +955,10 @@ impl<S: Shell> Session<S> {
                         }
                         Consent::Always => {}
                     }
-                    self.last_input = Instant::now();
                     self.settings.allowed.push(id);
                 }
                 Decision::AskForward => {
-                    let yes = self.shell.allow_forward(&t.app_name);
-                    self.last_input = Instant::now();
-                    if !yes {
+                    if !self.person(|shell| shell.allow_forward(&t.app_name)) {
                         return Err(self.denied(0, None));
                     }
                     self.turn.forward_apps.push(t.bundle_id.clone());
@@ -814,15 +971,14 @@ impl<S: Shell> Session<S> {
                 } => {
                     if !confirmed {
                         let (window, target) = self.place(&t.app_name);
-                        let yes = self.shell.confirm(&Confirmation {
+                        let about = Confirmation {
                             sentence,
                             detail,
                             reason: self.reason.clone(),
                             window,
                             target,
-                        });
-                        self.last_input = Instant::now();
-                        if !yes {
+                        };
+                        if !self.person(|shell| shell.confirm(&about)) {
                             return Err(self.denied(3, Some(rule)));
                         }
                     }
@@ -830,6 +986,15 @@ impl<S: Shell> Session<S> {
                 }
             }
         }
+    }
+
+    /// A question to the person. The answer is input from them, so the turn clock starts again.
+    fn person<T>(&mut self, ask: impl FnOnce(&mut S) -> T) -> T {
+        let start = Instant::now();
+        let answer = ask(&mut self.shell);
+        self.times.waited += start.elapsed();
+        self.last_input = Instant::now();
+        answer
     }
 
     /// Two denials end the turn.

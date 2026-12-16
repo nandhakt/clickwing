@@ -24,14 +24,13 @@ pub struct ActionLog {
 }
 
 impl ActionLog {
-    /// Adds the time, turn and engine, and writes the line. A failed write never fails a step.
+    /// Adds the time, turn and engine, and writes the line.
     pub(crate) fn write(&self, mut line: Value) {
         let Some(path) = &self.path else { return };
-        let _ = rotate(path, MAX_BYTES, MAX_AGE);
         line["ts"] = json!(now_ms());
         line["turn"] = json!(self.turn);
         line["engine"] = json!(self.engine);
-        let _ = append_private(path, &line.to_string());
+        add(path, &line);
     }
 }
 
@@ -40,7 +39,13 @@ pub(crate) fn now_ms() -> u64 {
     since.unwrap_or_default().as_millis() as u64
 }
 
-pub(crate) fn append_private(path: &Path, line: &str) -> io::Result<()> {
+/// One line, in a new log if this one is full or old. A failed write never fails a step.
+pub(crate) fn add(path: &Path, line: &Value) {
+    let _ = rotate(path, MAX_BYTES, MAX_AGE);
+    let _ = append_private(path, &line.to_string());
+}
+
+fn append_private(path: &Path, line: &str) -> io::Result<()> {
     let mut f = OpenOptions::new()
         .create(true)
         .append(true)

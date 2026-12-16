@@ -1,0 +1,43 @@
+# CLICKWING_TEST_ONLY. AT-04: "scroll down", "switch to FixtureApp" and "click Save" run with no
+# engine: there is none here, and a request that would need one answers "engine". FixtureApp is
+# in front, as the app the person is in.
+apps = ["FixtureApp", "FixtureNotes"]
+page = "long"
+ready = "Page at the top"
+front = "FixtureApp"
+has = ["Page scrolled", "Last: Save. Count: 1"]
+
+[[step]]
+say = "Scroll down."
+expect = "executed"
+
+[[step]]
+say = "press escape"
+expect = "executed"
+
+[[step]]
+say = "click Save"
+expect = "executed"
+
+[[step]]
+say = "switch to FixtureNotes"
+expect = "executed"
+front = "FixtureNotes"
+
+[[step]]
+say = "Switch to FixtureApp."
+expect = "executed"
+front = "FixtureApp"
+
+# Return, a label that two things could have, and half a command are not for the rules.
+[[step]]
+say = "press return"
+expect = "engine"
+
+[[step]]
+say = "click Saved"
+expect = "engine"
+
+[[step]]
+say = "click Save and then Archive"
+expect = "engine"

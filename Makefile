@@ -1,7 +1,7 @@
 # ClickWing. `make test` is what CI runs; run it before every commit.
 # Needs: a Mac with the Xcode in .github/workflows/ci.yml, the Rust toolchain in
 # rust-toolchain.toml, gitleaks and cargo-deny.
-.PHONY: test secrets-scan door design fmt lint unit deny mac dev screenshots test-integration panel-check test-engine
+.PHONY: test secrets-scan door design fmt lint unit deny mac dev screenshots test-integration panel-check test-engine bench
 
 test: secrets-scan door design fmt lint unit deny mac
 
@@ -76,3 +76,13 @@ test-engine:
 	fixture/FixtureApp/build.sh
 	cargo build -q -p clickwing-mcp --locked
 	cargo run -q -p clickwing-cli --locked -- $(DRIVER) --bridge target/debug/clickwing-mcp fixture/tasks/*.toml
+
+# AT-25: ten commands that need no model, five times each, and how long each stage took. With
+# CLICKWING_ENGINE set, also the ten AT-03 tasks five times each on that engine (claude uses the
+# person's plan, a key is billed). FixtureApp comes to the front and keys go to it, so nobody may
+# use the Mac meanwhile.
+bench:
+	@test -x $(DRIVER) || { echo "missing $(DRIVER): unpack the pinned archive (third_party/agent-desktop.lock)"; exit 1; }
+	fixture/FixtureApp/build.sh
+	cargo build -q --release -p clickwing-mcp --locked
+	cargo run -q --release -p clickwing-cli --locked -- $(DRIVER) --bridge target/release/clickwing-mcp --bench fixture/tasks/at03-*.toml

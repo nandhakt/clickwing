@@ -6,6 +6,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 /// Answers as the shell would, and records what it was asked.
+#[derive(Clone)]
 struct Scripted {
     consent: bool,
     confirm: bool,
@@ -136,6 +137,7 @@ fn session(dir: &std::path::Path) -> Session<Scripted> {
            if [ -e \"$0.refuse\" ]; then echo '{{\"ok\":false,\"error\":{{\"code\":\"ACTION_FAILED\"}}}}'; exit 1; fi\n\
            if [ -e \"$0.mangle\" ]; then printf X > \"$0.value\"; elif [ ! -e \"$0.ignore\" ]; then cat > \"$0.value\"; fi\n\
            echo '{{\"ok\":true,\"data\":{{}}}}' ;;\n\
+         list-apps) echo '{{\"ok\":true,\"data\":{{\"apps\":[{{\"name\":\"Fixture\",\"bundle_id\":\"test.fixture\"}}]}}}}' ;;\n\
          list-windows) if [ -e \"$0.windowless\" ]; then rm \"$0.windowless\"; echo '{{\"ok\":true,\"data\":[]}}'; exit; fi\n\
            echo '{{\"ok\":true,\"data\":[{{\"id\":\"w-1\",\"is_focused\":true}}]}}' ;;\n\
          *) echo \"$@\" >> \"$0.calls\"; echo '{{\"ok\":true,\"data\":{{}}}}' ;;\nesac\n",
@@ -808,4 +810,139 @@ fn a_confirmation_shows_what_would_happen_and_holds_only_for_that() {
     s.shell.meanwhile = None;
     assert_eq!(statuses(&s.act(&[quit])), [("executed", 3)]);
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Fixture is in front from now on, and allowed or not.
+fn in_front(s: &mut Session<Scripted>, allowed: bool) {
+    s.shell.fronts = RefCell::new(vec!["test.fixture"; 50]);
+    s.settings.allowed = match allowed {
+        true => vec![("test.fixture".into(), "TEAM".into())],
+        false => vec![],
+    };
+}
+
+/// AT-04 without a desktop: the commands run through the gate, and what the rules do not know
+/// is left to the engine with nothing done.
+#[test]
+fn the_fast_path_passes_the_gate_and_leaves_the_rest_to_the_engine() {
+    let dir = std::env::temp_dir().join(format!("clickwing-fast-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    let mut s = session(&dir);
+    let calls = || fs::read_to_string(dir.join("stub.calls")).unwrap_or_default();
+    in_front(&mut s, true);
+    s.begin_turn();
+    let mut fast = |text: &str| s.fast(text).map(|r| (r.status.as_str(), r.tier));
+
+    assert_eq!(fast("Click save."), Some(("executed", 2)));
+    assert_eq!(calls(), "click @s1:e1\n");
+    assert_eq!(fast("press tab"), Some(("executed", 1)));
+    assert_eq!(fast("switch to Fixture"), Some(("executed", 1)));
+    for left in [
+        "click Nothing",
+        "scroll down", // nothing in this window scrolls
+        "switch to Nowhere",
+        "press return",
+        "do something",
+    ] {
+        assert_eq!(fast(left), None, "{left}");
+    }
+    assert_eq!(calls(), "click @s1:e1\npress --app=Fixture -- tab\n");
+    // Send matches as fast, and still asks: a "no" is the end of it, not a matter for a model.
+    assert_eq!(fast("click Send"), Some(("denied_by_user", 3)));
+    assert!(s.turn.read_apps.contains(&"test.fixture".to_string()));
+    assert_eq!(s.fast("click Nothing"), None);
+    assert!(s.turn.read_apps.is_empty(), "no model has seen it");
+    let asked = s.shell.asked.join("|");
+    assert!(asked.contains("activate test.fixture") && asked.contains("Click button Send"));
+
+    s.log_times("fast", true);
+    let line = fs::read_to_string(dir.join("latency")).unwrap();
+    let line: Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!((&line["path"], &line["steps"]), (&json!("fast"), &json!(3)));
+    assert_eq!(line["infer_ms"], Value::Null);
+    assert!(line["gate_ms"].as_array().unwrap().len() > 3);
+    assert!(
+        !line.to_string().contains("Save"),
+        "timings and counts only"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_window_read_ahead_serves_one_request_or_is_deleted() {
+    let dir = std::env::temp_dir().join(format!("clickwing-ahead-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    let mut s = session(&dir);
+    let map = dir.join("home/refmap");
+    let kept = |s: &Session<Scripted>| (s.ahead.is_some(), map.exists());
+
+    // Nobody is asked for an app that is not allowed, and it is not read.
+    in_front(&mut s, false);
+    s.read_ahead();
+    assert!(s.ahead.is_none() && s.shell.asked.is_empty());
+
+    in_front(&mut s, true);
+    s.read_ahead();
+    fs::write(&map, "what the driver keeps").unwrap();
+    s.forget_ahead();
+    assert_eq!(kept(&s), (true, true), "not 2 seconds old yet");
+    s.begin_turn();
+    assert_eq!(kept(&s), (true, true));
+    assert_eq!(s.fast("click Save").unwrap().status, Status::Executed);
+    assert!(s.ahead.is_none(), "for one request");
+    s.end_turn();
+    assert!(!map.exists());
+
+    // The person is in another app by the time the request is sent.
+    s.read_ahead();
+    fs::write(&map, "").unwrap();
+    s.shell.fronts = RefCell::new(vec![]);
+    s.begin_turn();
+    assert_eq!(kept(&s), (false, false));
+
+    // No request came.
+    in_front(&mut s, true);
+    s.read_ahead();
+    fs::write(&map, "").unwrap();
+    s.ahead.as_mut().unwrap().at -= AHEAD;
+    s.forget_ahead();
+    assert_eq!(kept(&s), (false, false));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// The engine chosen here cannot run, so a turn that ends well asked none.
+#[test]
+fn a_fast_turn_needs_no_engine() {
+    use crate::app::{App, Paths};
+    let dir = std::env::temp_dir().join(format!("clickwing-no-engine-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir); // a reused PID must not find an old folder
+    let mut s = session(&dir);
+    in_front(&mut s, true);
+    fs::create_dir_all(dir.join("helpers")).unwrap();
+    fs::copy(
+        dir.join("stub"),
+        Session::<Scripted>::driver_in(&dir.join("helpers")),
+    )
+    .unwrap();
+    let paths = Paths {
+        support: dir.join("support"),
+        logs: dir.join("logs"),
+        helpers: dir.join("helpers"),
+    };
+    // Its settings allow no app, so the shell is asked, and says This session.
+    let app = App::new(paths, String::new(), s.shell.clone()).unwrap();
+    let end = app.run_turn("click Save").unwrap();
+    assert!(end.fast && !end.is_error, "{end:?}");
+    let end = app.run_turn("click Send").unwrap();
+    assert!(end.fast && end.is_error, "{end:?}");
+    let end = app.run_turn("stop").unwrap();
+    assert!(
+        end.fast && end.answer.contains("nothing to stop"),
+        "{end:?}"
+    );
+    let log = fs::read_to_string(dir.join("logs/latency.jsonl")).unwrap();
+    assert_eq!(log.matches(r#""path":"fast""#).count(), 2, "{log}");
+    let log = fs::read_to_string(dir.join("logs/actions.jsonl")).unwrap();
+    assert!(log.contains(r#""engine":"fast""#), "{log}");
+    fs::remove_dir_all(dir).unwrap();
 }

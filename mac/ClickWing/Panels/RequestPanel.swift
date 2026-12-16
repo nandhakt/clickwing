@@ -39,6 +39,7 @@ final class RequestPanel: NSPanel {
 
     /// A pause shows it without taking the keyboard: the person is using it.
     func show(takingKeys: Bool = true) {
+        if takingKeys, !isKeyWindow { model.readAhead() }
         if !isVisible, let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
             contentView?.layoutSubtreeIfNeeded()
             let area = screen.visibleFrame
@@ -161,7 +162,9 @@ struct TurnBlock: View {
             if !model.lines.isEmpty { steps }
             if let why = model.paused { PausedCallout(model: model, why: why) }
             if let question = model.question { QuestionBlock(question: question, reply: model.reply) }
-            if let answer = model.answer { AnswerBlock(answer: answer) }
+            if let answer = model.answer {
+                if answer.fast { FastBlock(answer: answer) } else { AnswerBlock(answer: answer) }
+            }
             if let problem = model.problem { ProblemCallout(problem: problem) }
         }
     }
@@ -182,6 +185,19 @@ struct TurnBlock: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// ClickWing did it by its own fixed rules. Its own words, so nothing here is purple.
+struct FastBlock: View {
+    let answer: Answer
+
+    var body: some View {
+        HStack(spacing: RK.space.s8) {
+            StatusChip(kind: .ready, text: "Instant")
+            Text(answer.text).type(RK.type.label).foregroundStyle(RK.color.inkSecondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

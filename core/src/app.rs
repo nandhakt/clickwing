@@ -8,7 +8,8 @@ use crate::engines::{Engine, EngineError, Status, TurnEnd, keys};
 use crate::hands::{Hands, Input};
 use crate::log::{self, ActionLog};
 use crate::policy::{self, SELF_BUNDLE_ID};
-use crate::session::{Session, Shell};
+use crate::router::{self, Command};
+use crate::session::{AHEAD, Session, Shell, StepResult};
 use crate::settings::{self, AppSettings, EngineId, Loaded, Mode};
 use crate::tools::SessionTools;
 use serde_json::json;
@@ -25,6 +26,8 @@ use std::time::{Duration, Instant};
 const SETTINGS_KEY: &str = "settings-hmac";
 /// An engine with no turn for this long is shut down, and started again on next use.
 const IDLE: Duration = Duration::from_secs(600);
+/// In the logs, in place of an engine's name: no engine was asked.
+const FAST: &str = "fast";
 
 pub struct Paths {
     /// Application Support: the settings file and `run/`, the private working folder.
@@ -41,7 +44,9 @@ pub struct App<S: Shell + Clone + Send + 'static> {
     shell: S,
     settings: Mutex<AppSettings>,
     refused: bool,
-    live: Mutex<Option<Live<S>>>,
+    live: Mutex<Live<S>>,
+    /// Held while a turn runs. `live` is also held while a window is read ahead.
+    turn: Mutex<()>,
     stop: Arc<AtomicBool>,
     hands: Arc<Hands>,
     /// The apps allowed with "This session": until ClickWing quits, whatever engine runs.
@@ -50,9 +55,23 @@ pub struct App<S: Shell + Clone + Send + 'static> {
     log: Mutex<ActionLog>,
 }
 
-/// The engine in use and its session: one conversation, kept until the engine changes or rests.
+/// The session, and the engine in use.
 struct Live<S: Shell> {
-    session: Arc<Mutex<Session<S>>>,
+    session: Option<Arc<Mutex<Session<S>>>>,
+    engine: Option<Running>,
+}
+
+impl<S: Shell> Default for Live<S> {
+    fn default() -> Self {
+        Live {
+            session: None,
+            engine: None,
+        }
+    }
+}
+
+/// An engine: one conversation, kept until another is chosen or it rests.
+struct Running {
     engine: Box<dyn Engine + Send>,
     choice: Choice,
     last_turn: Instant,
@@ -92,7 +111,8 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
             shell,
             settings: Mutex::new(settings),
             refused,
-            live: Mutex::new(None),
+            live: Mutex::default(),
+            turn: Mutex::default(),
             stop: Arc::default(),
             hands: Arc::default(),
             granted: Arc::default(),
@@ -156,36 +176,90 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
     /// Carries out one request, and returns when the turn is over. Call it from a thread of its
     /// own: the shell's answers may need the main one.
     pub fn run_turn(&self, text: &str) -> Result<TurnEnd, String> {
-        let Some(mut live) = self.try_live() else {
+        let sent = Instant::now();
+        let Some(_turn) = free(&self.turn) else {
             return Err("ClickWing is still working on the last request.".into());
         };
         self.stop.store(false, Ordering::SeqCst);
+        // A window that is being read ahead is finished first.
+        let mut live = lock(&self.live);
+        let end = self.turn(text, sent, &mut live);
+        if let Some(session) = &live.session {
+            lock(session).end_turn();
+        }
+        // Reading ahead must not find the stop of a turn that is over.
+        self.stop.store(false, Ordering::SeqCst);
+        end
+    }
+
+    fn turn(&self, text: &str, sent: Instant, live: &mut Live<S>) -> Result<TurnEnd, String> {
         let settings = self.settings();
-        let choice = choice(&settings);
-        if on_this_mac(&settings) && !settings.local_models {
-            return Err("Local models are off. Turn them on in Settings, under Engine.".into());
+        let command = router::parse(text);
+        if command == Some(Command::Stop) {
+            return Ok(by_itself(
+                "Nothing was running, so there was nothing to stop.",
+            ));
         }
-        if live.as_ref().is_none_or(|l| l.choice != choice) {
-            // The old one first: both would use the same folder.
-            *live = None;
-            *live = Some(self.start(choice)?);
+        if command.is_none() {
+            self.start_engine(live, &settings)?;
         }
-        let l = live.as_mut().expect("started above");
+        let session = self.session(live)?;
         {
-            let mut s = lock(&l.session);
-            s.settings = rules(&settings);
-            s.settings.allowed.extend(lock(&self.granted).clone());
-            s.dry_run = settings.mode == Mode::DryRun;
+            let mut s = lock(&session);
+            self.set_up(&mut s, &settings, FAST);
             s.begin_turn();
+            s.times.sent = sent;
+            *lock(&self.log) = s.log.clone();
+            if let Some(done) = s.fast(text) {
+                s.log_times(FAST, true);
+                return Ok(told(&done, s.turn_left().err()));
+            }
+            // Stopped before the engine was asked.
+            s.turn_left()?;
+        }
+        self.start_engine(live, &settings)?;
+        let running = live.engine.as_mut().expect("started above");
+        let name = running.choice.engine.name();
+        {
+            let mut s = lock(&session);
+            s.log.engine = name.into();
+            s.times.asked = Some(Instant::now());
             *lock(&self.log) = s.log.clone();
         }
-        let end = l.engine.send_turn(text);
-        lock(&l.session).end_turn();
-        l.last_turn = Instant::now();
+        let end = running.engine.send_turn(text);
+        lock(&session).log_times(name, false);
+        running.last_turn = Instant::now();
         end.map_err(|e| match e {
             EngineError::Failed(why) => why,
             EngineError::Conformance(why) => format!("This engine is off: {why}"),
         })
+    }
+
+    /// Reads the front app's window now, if that app is allowed, for a request that is about to
+    /// be sent; and deletes it again if none came in time. Call it from a thread of its own.
+    pub fn read_ahead(&self) {
+        {
+            let Some(mut live) = free(&self.live) else {
+                return;
+            };
+            let Ok(session) = self.session(&mut live) else {
+                return;
+            };
+            let mut s = lock(&session);
+            self.set_up(&mut s, &self.settings(), FAST);
+            s.read_ahead();
+        }
+        thread::sleep(AHEAD);
+        if let Some(session) = &lock(&self.live).session {
+            lock(session).forget_ahead();
+        }
+    }
+
+    fn set_up(&self, s: &mut Session<S>, settings: &AppSettings, engine: &str) {
+        s.settings = rules(settings);
+        s.settings.allowed.extend(lock(&self.granted).clone());
+        s.dry_run = settings.mode == Mode::DryRun;
+        s.log.engine = engine.into();
     }
 
     /// One line for an answer to a trusted panel, or an attempt at one: which panel and button,
@@ -221,19 +295,23 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
     /// Shuts an engine down once it has had no turn for 10 minutes. The app calls it about
     /// once a minute.
     pub fn rest(&self) {
-        if let Some(mut live) = self.try_live()
-            && live.as_ref().is_some_and(|l| l.last_turn.elapsed() > IDLE)
+        if let Some(mut live) = free(&self.live)
+            && live
+                .engine
+                .as_ref()
+                .is_some_and(|e| e.last_turn.elapsed() > IDLE)
         {
-            *live = None;
+            live.engine = None;
         }
     }
 
     /// At quit: ends a running turn, stops the engine and empties the working folder.
     pub fn shut_down(&self) {
-        self.stop.store(true, Ordering::SeqCst);
         for _ in 0..30 {
-            if let Some(mut live) = self.try_live() {
-                *live = None;
+            // Each time: a turn that ends clears it, and reading ahead may be next.
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(mut live) = free(&self.live) {
+                *live = Live::default();
                 break;
             }
             thread::sleep(Duration::from_millis(100));
@@ -241,27 +319,19 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
         let _ = fs::remove_dir_all(self.paths.support.join("run"));
     }
 
-    fn try_live(&self) -> Option<MutexGuard<'_, Option<Live<S>>>> {
-        match self.live.try_lock() {
-            Ok(live) => Some(live),
-            Err(TryLockError::Poisoned(p)) => Some(p.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
+    /// The session, started on first use. It outlives any engine.
+    fn session(&self, live: &mut Live<S>) -> Result<Arc<Mutex<Session<S>>>, String> {
+        if let Some(session) = &live.session {
+            return Ok(session.clone());
         }
-    }
-
-    fn start(&self, choice: Choice) -> Result<Live<S>, String> {
-        match status(&choice) {
-            Status::Ready => {}
-            other => return Err(not_ready(choice.engine, other)),
-        }
-        let (run, helpers) = (self.paths.support.join("run"), &self.paths.helpers);
+        let run = self.paths.support.join("run");
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&run)
             .map_err(|e| e.to_string())?;
         let mut session = Session::new(
-            Session::<S>::driver_in(helpers),
+            Session::<S>::driver_in(&self.paths.helpers),
             run.join("driver"),
             self.paths.logs.join("latency.jsonl"),
             self.shell.clone(),
@@ -271,8 +341,26 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
         session.hands = self.hands.clone();
         session.granted = self.granted.clone();
         session.log.path = Some(self.paths.logs.join("actions.jsonl"));
-        session.log.engine = choice.engine.name().into();
-        let session = Arc::new(Mutex::new(session));
+        Ok(live.session.insert(Arc::new(Mutex::new(session))).clone())
+    }
+
+    /// Makes the chosen engine the one in use, or says why it cannot be.
+    fn start_engine(&self, live: &mut Live<S>, settings: &AppSettings) -> Result<(), String> {
+        let choice = choice(settings);
+        if on_this_mac(settings) && !settings.local_models {
+            return Err("Local models are off. Turn them on in Settings, under Engine.".into());
+        }
+        if live.engine.as_ref().is_some_and(|e| e.choice == choice) {
+            return Ok(());
+        }
+        // The old one first: both would use the same folder.
+        live.engine = None;
+        match status(&choice) {
+            Status::Ready => {}
+            other => return Err(not_ready(choice.engine, other)),
+        }
+        let session = self.session(live)?;
+        let (run, helpers) = (self.paths.support.join("run"), &self.paths.helpers);
         let tools = SessionTools(session.clone());
         let (engine, server): (Box<dyn Engine + Send>, _) = match api_config(&choice) {
             Some(cfg) => {
@@ -290,18 +378,42 @@ impl<S: Shell + Clone + Send + 'static> App<S> {
                     run_dir: run.join("claude"),
                     model: choice.model.clone(),
                 };
-                let clock = session.clone();
-                let turn_left = Box::new(move || lock(&clock).turn_left());
+                let turn_left = Box::new(move || lock(&session).turn_left());
                 (Box::new(ClaudeCode::new(config, turn_left)), Some(server))
             }
         };
-        Ok(Live {
-            session,
+        live.engine = Some(Running {
             engine,
             choice,
             last_turn: Instant::now(),
             _server: server,
-        })
+        });
+        Ok(())
+    }
+}
+
+/// How a turn ended that no engine was asked for.
+fn by_itself(answer: &str) -> TurnEnd {
+    TurnEnd {
+        answer: answer.into(),
+        fast: true,
+        ..TurnEnd::default()
+    }
+}
+
+/// The end of a fast turn, in words for the person. The panel already has the step's own line.
+fn told(done: &StepResult, over: Option<String>) -> TurnEnd {
+    use crate::session::Status::*;
+    let why = match done.status {
+        Executed | Previewed => return by_itself("No model was used."),
+        DeniedByUser => "You said no, so nothing was done.",
+        Blocked => "ClickWing does not do this, in this app or at all. Nothing was done.",
+        Aborted | Limit => over.as_deref().unwrap_or("Stopped."),
+        Stale | Invalid | DriverError => "The app did not do it.",
+    };
+    TurnEnd {
+        is_error: true,
+        ..by_itself(why)
     }
 }
 
@@ -340,6 +452,15 @@ fn peer_check(team: &str) -> PeerCheck {
     PeerCheck::Signed {
         identifier: format!("{}.mcp", *SELF_BUNDLE_ID),
         team: team.into(),
+    }
+}
+
+/// The lock if nobody has it.
+fn free<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match m.try_lock() {
+        Ok(it) => Some(it),
+        Err(TryLockError::Poisoned(p)) => Some(p.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
     }
 }
 

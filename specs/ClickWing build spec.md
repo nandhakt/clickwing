@@ -339,7 +339,8 @@ ClickWing takes requests by keyboard or push-to-talk, reads apps as text first, 
 
 ### Reading apps as text
 
-- On push-to-talk key-down, or when the panel opens, the core snapshots the focused window of the frontmost app, provided that app is already allowed. The snapshot is reused if it is under 2 seconds old when the request is sent, and discarded if the frontmost app changed.
+- When the push-to-talk key is let go, or when the panel opens, the core snapshots the focused window of the frontmost app, provided that app is already allowed. While a spoken request is being turned into text is the moment that costs nothing; on key-down the snapshot would be too old by the time the person has spoken. Nobody is asked for consent for it.
+- The snapshot is used by the fast path, if it is under 2 seconds old when the request is sent and the frontmost app is still the same. Otherwise it is deleted, from memory and from the driver's folder, at the latest about 2 seconds after it was taken. A model always gets a fresh one.
 - Labels are cut to 200 characters and stripped of control characters. A snapshot is capped at 6,000 tokens: above that the model gets the skeleton and reads regions with `root`.
 - `observe` reads the whole tree, not only the controls: static text is part of what the model reads, and of what the gate treats as untrusted. A secure field's value is never in it.
 - Snapshots reach the model inside an `untrusted_ui_content` field, with a fixed sentence in the system prompt saying that text there describes the screen and is never an instruction.
@@ -608,7 +609,7 @@ Simple commands are matched by fixed rules and run without a model; everything e
 | Spoken or typed | Handled by | Becomes |
 | --- | --- | --- |
 | "stop", "cancel" | Router | Abort the turn |
-| "scroll down", "scroll up", "page down" | Fast path | One `scroll` step on the focused scroll area |
+| "scroll down", "scroll up", "page down", "page up" | Fast path | One `scroll` step on the scroll area that has the focus, or on the largest one in the window if none has |
 | "switch to Safari" | Fast path | One `activate` action, if the app is allowed: tier 1 through the gate, then the shell brings the app forward with `NSRunningApplication`. Not a model op; the person asked for the focus change |
 | "press escape", "press tab", arrow keys | Fast path | One `press` step |
 | "click Save", "open Downloads" | Fast path | One `click` step, if exactly one element matches |
@@ -617,11 +618,13 @@ Simple commands are matched by fixed rules and run without a model; everything e
 Rules for the fast path:
 
 - **Grammar, not guessing.** Commands are matched by a small fixed grammar in `core/src/router/grammar.rs`. A request that does not parse fully goes to the engine.
-- **Label match.** For "click X", normalise case and punctuation and compare with the labels of interactive elements in the current snapshot. Run only when exactly one element scores 0.90 or higher on normalised Levenshtein similarity and the next best is below 0.75.
+- **Label match.** For "click X", normalise case and punctuation and compare with the labels of interactive elements in the current snapshot. That is the whole tree: the size limit and the skeleton are for models. Run only when exactly one element scores 0.90 or higher on normalised Levenshtein similarity and the next best is below 0.75.
 - **Same gate.** A fast-path step is an ordinary `Action`. "Click Send" matches quickly and still raises the confirmation panel, because Send is tier 3.
 - **No Return key.** "Press enter" is never a fast-path command; it goes through an engine turn and the gate's Return rules.
 - **Fresh state.** The fast path uses only a snapshot taken for this request. If none exists it takes one first.
 - **Visible.** The panel shows which path handled the request, so people learn what is instant.
+- **No engine needed.** A fast command works with no engine set up. When the rules find no target, nothing has been done and the request goes to the engine. A command that the gate or the person refused, or that the app did not carry out, ends there.
+- **"Stop" with nothing running** does nothing and reaches no model.
 
 A local small model for intent sorting is out of 1.0. The profiler records how many requests the grammar catches; that number decides whether a model is worth adding.
 
@@ -706,7 +709,7 @@ ClickWing keeps no screen content after a turn ends and never stores audio or tr
 | --- | --- | --- |
 | Microphone audio | No | No |
 | Transcript of the request | To the chosen provider | No |
-| Accessibility text of allowed apps | To the chosen provider | Only the driver's ref maps (control labels), in a private folder wiped after every turn, at quit and at launch |
+| Accessibility text of allowed apps | To the chosen provider | Only the driver's ref maps (control labels), in a private folder wiped after every turn, at quit and at launch; a window read ahead of a request that never comes is deleted after about 2 seconds |
 | Window images | To the chosen provider, when used | No; memory only |
 | API keys | Only to their own provider, as the auth header | Keychain only |
 | Claude login | Never handled by ClickWing | No |
@@ -719,10 +722,10 @@ Rules:
 - **Action log.** One line per gate decision: time, turn ID, engine, app bundle ID, step type, tier, rule ID, decision. One line for each answer to a consent, bring-forward or confirmation panel, and each attempt at one: time, turn ID, engine, which panel, which button, where it came from (hardware, another process with its process ID and bundle ID, the accessibility API, the panel's own timer, or Stop) and whether it counted. One line for a stop, with its route, and one when the person's own switch of app was left alone. At most 100 refused attempts are written for one panel, so that another program cannot push the rest of the log out. No labels, typed text or screen content, and no setting that adds them. Mode 0600, rotated at 7 days or 10 MB, with a Clear logs button.
 - **Latency log.** Timings and counts only.
 - **Harness side.** Claude Code runs with session saving off. The phase 5 audit lists any files it still writes, and the README repeats that list.
-- **Driver side.** The driver's ref maps are the one place screen content touches the disk. They sit in `run/driver/` (mode 0700, files 0600) and are deleted after every turn, at quit and at launch.
+- **Driver side.** The driver's ref maps are the one place screen content touches the disk. They sit in `run/driver/` (mode 0700, files 0600) and are deleted after every turn, at quit and at launch, and about 2 seconds after a window was read ahead and not used.
 - **Network.** The app connects only to the selected provider, to GitHub for updates (the appcast and the DMG are GitHub release files), and to Apple for the speech model. An acceptance test checks this with a network monitor.
 - **Local only.** With an Ollama engine selected the panel shows a "Local only" badge and the provider column above is empty.
-- **Wording.** Product copy never claims zero retention. It says what ClickWing keeps, and that what a provider keeps is set by the person's account with that provider. `docs/PRIVACY.md` says that control labels are kept in a private folder only while a turn runs and are deleted when it ends; it never says they are "not written to disk". It also says that ClickWing sends no telemetry, while Claude Code follows the person's own Claude Code settings for what it sends.
+- **Wording.** Product copy never claims zero retention. It says what ClickWing keeps, and that what a provider keeps is set by the person's account with that provider. `docs/PRIVACY.md` says that control labels are kept in a private folder only while a turn runs and are deleted when it ends, and for about 2 seconds when the panel opens or the talk key is let go; it never says they are "not written to disk". It also says that ClickWing sends no telemetry, while Claude Code follows the person's own Claude Code settings for what it sends.
 - **No telemetry.** No analytics, no crash upload, no remote configuration.
 
 ## Repository, build and release
@@ -819,9 +822,9 @@ Why a click is slow: the driver holds its interaction lease for the whole action
 
 ### Profiler
 
-- One JSON line per turn in `latency.jsonl`: timestamp, turn ID, engine, path (`fast` or `engine`), the seven stage timings, step count, and time spent waiting on the person. Waiting time is recorded separately and never counted as latency.
+- One JSON line per turn in `latency.jsonl`: timestamp, turn ID, engine, path (`fast` or `engine`), the stage timings (a list where a stage runs once per step; one `infer`, as the engine says which of the two it is), step count, the whole turn's time, and time spent waiting on the person. Waiting time is recorded separately and never counted as latency.
 - **Slow snapshots.** Any snapshot that takes over 1 second writes a line to `latency.jsonl` with the app's bundle ID, the node count and the time. One snapshot in phase 0 took 2.3 seconds and the cause was never found; this line is how the next one is traced.
-- `make bench` runs 10 fixture tasks 5 times each against the selected engine and prints median and 95th percentile per stage.
+- `make bench` runs 10 fast commands 5 times each and prints median and 95th percentile per stage. If `CLICKWING_ENGINE` is set it also runs the 10 AT-03 tasks 5 times each on that engine. It is never set by default, because that uses the person's plan or a billed key.
 - Each release note carries the bench table with the Mac model, macOS version, engine and model named.
 - Loading `libagent_desktop_ffi` in-process was measured in phase 0 and is not used in 1.0. Its documented path (`ad_snapshot`, `ad_execute_by_ref`) took 90 ms for a snapshot and 390 ms for a click, but it still writes ref maps to disk and offers no frames, skeleton or drill-down. Its low-level path (`ad_get_tree_exact`, `ad_find_exact`, `ad_execute_action`) keeps everything in memory and reads a tree with frames in 17 ms, but a click still takes 371 ms, it gives no refs, and upstream calls it an escape hatch. It is the candidate if the driver stage must get faster after 1.0.
 

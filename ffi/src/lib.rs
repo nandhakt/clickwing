@@ -171,6 +171,8 @@ impl From<&Facts> for Element {
 pub struct Answer {
     pub text: String,
     pub is_error: bool,
+    /// ClickWing did it by its own fixed rules: no model was asked.
+    pub fast: bool,
     /// The model that answered, as its reply names it.
     pub model: String,
 }
@@ -309,8 +311,13 @@ impl Core {
         Ok(Answer {
             text: end.answer,
             is_error: end.is_error,
+            fast: end.fast,
             model: end.model,
         })
+    }
+    /// Takes over 2 seconds: never call it on the main thread.
+    pub fn read_ahead(&self) {
+        self.0.read_ahead()
     }
     pub fn log_answer(
         &self,

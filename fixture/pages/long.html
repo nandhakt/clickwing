@@ -1,0 +1,11 @@
+<!doctype html>
+<!-- CLICKWING_TEST_ONLY. A page with more than fits, for "scroll down" (AT-04). The heading says whether it was scrolled. -->
+<meta charset="utf-8">
+<title>Long page</title>
+<body>
+<h1 id="where" style="position: fixed">Page at the top</h1>
+<div style="height: 4000px"></div>
+<p>The end</p>
+<script>
+  onscroll = () => { where.textContent = scrollY > 0 ? "Page scrolled" : "Page at the top" }
+</script>

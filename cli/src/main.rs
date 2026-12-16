@@ -14,6 +14,11 @@
 //! the person's own Claude Code through the bridge, which needs `--bridge` and uses their plan;
 //! `anthropic`, `openai` and `openrouter` use the key saved for that account and are billed;
 //! `ollama` runs a local model. `CLICKWING_MODEL` names the model.
+//!
+//! `--bench` before the files measures instead: ten fast commands five times each (AT-25), and,
+//! only if `CLICKWING_ENGINE` is set, each task given five times on that engine (`bench.rs`).
+
+mod bench;
 
 use clickwing_core::bridge_server::{BridgeServer, PeerCheck, TOKEN};
 use clickwing_core::engines::api::{self, Api, ApiConfig, ApiEngine, Key};
@@ -230,15 +235,19 @@ fn main() {
         return;
     }
     let mut args = env::args().skip(1);
-    let usage = "usage: clickwing-cli <driver> [--bridge <clickwing-mcp>] <file>...";
+    let usage = "usage: clickwing-cli <driver> [--bridge <clickwing-mcp>] [--bench] <file>...";
     let driver = PathBuf::from(args.next().expect(usage));
     let mut args = args.peekable();
     let bridge = (args.peek().map(String::as_str) == Some("--bridge"))
         .then(|| args.nth(1).map(PathBuf::from).expect(usage));
+    if args.next_if(|a| a == "--bench").is_some() {
+        let files: Vec<String> = args.collect();
+        std::process::exit(i32::from(!bench::run(&driver, bridge.as_deref(), &files)));
+    }
     let mut failed = 0;
     for path in args {
         let name = Path::new(&path).file_stem().unwrap().to_string_lossy();
-        match run(&driver, bridge.as_deref(), Path::new(&path)) {
+        match run(&driver, bridge.as_deref(), Path::new(&path), None) {
             Ok(()) => println!("ok   {name}"),
             Err(e) => {
                 failed += 1;
@@ -249,8 +258,13 @@ fn main() {
     std::process::exit(i32::from(failed > 0));
 }
 
-/// Opens the fixture apps, runs the scenario, and always quits them after.
-fn run(driver: &Path, bridge: Option<&Path>, path: &Path) -> Result<(), String> {
+/// Opens the fixture apps and runs the scenario. `latency` keeps the latency log.
+fn run(
+    driver: &Path,
+    bridge: Option<&Path>,
+    path: &Path,
+    latency: Option<&Path>,
+) -> Result<(), String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let sc: Table = text.parse().map_err(|e| format!("{e}"))?;
     let apps: Vec<String> = match sc.get("apps").and_then(|v| v.as_array()) {
@@ -260,12 +274,25 @@ fn run(driver: &Path, bridge: Option<&Path>, path: &Path) -> Result<(), String> 
             .collect(),
         None => vec![APP.into()],
     };
+    let page = str_or(&sc, "page", "instructions");
+    with_apps(&apps, page, |tmp| {
+        let own = tmp.join("latency");
+        let log = latency.unwrap_or(&own);
+        scenario(driver, bridge, tmp, log, &apps, &sc)
+    })
+}
+
+/// Opens the fixture apps, does the work with a folder of its own, and always quits them after.
+fn with_apps(
+    apps: &[String],
+    page: &str,
+    work: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     if apps.iter().any(|a| !pids(a).is_empty()) {
         return Err(format!("quit {} first", apps.join(" and ")));
     }
     let start = front();
-    let page = str_or(&sc, "page", "instructions");
-    for app in &apps {
+    for app in apps {
         let bundle = format!("build/{app}.app");
         let args = ["-n", "-g", &bundle, "--args", "--page", page];
         Command::new("open")
@@ -274,7 +301,7 @@ fn run(driver: &Path, bridge: Option<&Path>, path: &Path) -> Result<(), String> 
             .map_err(|e| e.to_string())?;
     }
     let tmp = env::temp_dir().join(format!("clickwing-cli-{}", std::process::id()));
-    let result = scenario(driver, bridge, &tmp, &apps, &sc);
+    let result = work(&tmp);
     for pid in apps.iter().flat_map(|a| pids(a)) {
         let _ = Command::new("/bin/kill").arg(pid).status();
     }
@@ -291,13 +318,14 @@ fn allowed(apps: &[String]) -> Vec<(String, String)> {
     ids.map(|b| (b, TEAM.to_string())).collect()
 }
 
-fn scenario(
+/// A session with the scripted shell and the test policy.
+fn open_session(
     driver: &Path,
-    bridge: Option<&Path>,
     tmp: &Path,
+    latency: &Path,
     apps: &[String],
     sc: &Table,
-) -> Result<(), String> {
+) -> Result<Session<Scripted>, String> {
     let shell = Scripted {
         consent: bool_or(sc, "consent", true),
         confirm: bool_or(sc, "confirm", false),
@@ -312,8 +340,24 @@ fn scenario(
         test_kinds: test_kinds(),
         ..Settings::default()
     };
-    let (home, log) = (tmp.join("driver"), tmp.join("latency"));
-    let mut s = Session::new(driver.into(), home, log, shell, settings)?;
+    Session::new(
+        driver.into(),
+        tmp.join("driver"),
+        latency.into(),
+        shell,
+        settings,
+    )
+}
+
+fn scenario(
+    driver: &Path,
+    bridge: Option<&Path>,
+    tmp: &Path,
+    latency: &Path,
+    apps: &[String],
+    sc: &Table,
+) -> Result<(), String> {
+    let mut s = open_session(driver, tmp, latency, apps, sc)?;
 
     // Wait until each app shows what the scenario needs, reading through the gate.
     for app in apps {
@@ -365,7 +409,11 @@ fn scenario(
             // No step may leave another app in front (Background mode).
             let was = front();
             let (mut note, mut rule) = (None, None);
+            let say = step.get("say").and_then(|v| v.as_str());
             let status = match str_or(step, "op", "") {
+                "" if say.is_some() => s
+                    .fast(say.unwrap_or_default())
+                    .map_or("engine", |r| r.status.as_str()),
                 "new_turn" => {
                     s.begin_turn();
                     continue;
@@ -425,8 +473,11 @@ fn scenario(
             {
                 return Err(at(format!("expected rule {want}, got {rule:?}")));
             }
-            if front() != was {
-                return Err(at(format!("the front moved from {was:?} to {:?}", front())));
+            // Unless it was asked to: "switch to".
+            let want = step.get("front").and_then(|v| v.as_str());
+            let want = want.map_or(was, bundle_id);
+            if front() != want {
+                return Err(at(format!("the front is {:?}, not {want:?}", front())));
             }
         }
     }
@@ -468,8 +519,9 @@ fn task(
             other => return Err(format!("{engine}: {other:?}")),
         }
         let mut e = ApiEngine::new(cfg, tools).map_err(|e| format!("{e:?}"))?;
-        session.lock().unwrap().begin_turn();
+        begin(&session);
         let end = e.send_turn(request);
+        session.lock().unwrap().log_times(&engine, false);
         // For the report: printed for a failed turn too, which is billed all the same.
         let answered = end.as_ref().map_or("no answer", |t| t.model.as_str());
         println!("     {answered}: {:?}", e.usage());
@@ -489,6 +541,13 @@ fn task(
     }
     let mut s = session.lock().unwrap();
     checks(&mut s, apps, sc, String::new())
+}
+
+/// A turn that goes to an engine at once.
+fn begin(session: &Mutex<Session<Scripted>>) {
+    let mut s = session.lock().unwrap();
+    s.begin_turn();
+    s.times.asked = Some(Instant::now());
 }
 
 /// The API-key and local engines, by name; keys are saved under the same name.
@@ -555,9 +614,11 @@ fn claude_task(
         model: model.unwrap_or_else(|| "sonnet".into()),
     };
     let mut cc = ClaudeCode::new(config, turn_left);
-    session.lock().unwrap().begin_turn();
+    begin(session);
     let start = Instant::now();
-    let end = cc.send_turn(request).map_err(|e| format!("{e:?}"))?;
+    let end = cc.send_turn(request);
+    session.lock().unwrap().log_times("claude", false);
+    let end = end.map_err(|e| format!("{e:?}"))?;
     if end.is_error {
         let after = match cc.pid() {
             Some(_) => "ended its turn and is still running",

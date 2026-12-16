@@ -49,6 +49,8 @@ final class PushToTalk {
     func release() {
         guard let end else { return }
         early = !model.microphoneOpen
+        // While the last words are being recognised.
+        model.readAhead()
         end.yield(.released)
     }
 

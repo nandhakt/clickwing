@@ -7,7 +7,7 @@ final class FakeCore: CoreProtocol, @unchecked Sendable {
     var saved = defaultSettings()
     var refused = false
     var saveFails = false
-    var answer = Answer(text: "", isError: false, model: "")
+    var answer = Answer(text: "", isError: false, fast: false, model: "")
     var state = EngineState.ready
     var keys: Set<EngineId> = []
     /// Runs during the turn, on its thread.
@@ -35,6 +35,8 @@ final class FakeCore: CoreProtocol, @unchecked Sendable {
     }
     func stop(by: String) { stops.append(by) }
     func personInput(input: Input) { inputs.append(input) }
+    var readsAhead = 0
+    func readAhead() { readsAhead += 1 }
     func rest() {}
     func shutDown() {}
 }

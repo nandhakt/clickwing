@@ -398,3 +398,19 @@ The maintainer replaced D18's app list (Safari, Chrome) with one rule. The spec'
 - **A clash is a warning and not a refusal.** Only ClickWing's own other shortcuts are refused. While a new one is being chosen the old ones are off.
 - **Saved settings keep their shortcuts,** the old defaults included. No build was released with them.
 - **Checks:** unit tests cover the key held, tapped, used for typing and pressed by another program, the choice of a key, and the names. AT-05 and the spoken stop have to be run again with the new key. The build Mac is a Mac mini, which has no built-in microphone.
+
+## D30. M18: the fast path, reading ahead, and the profiler (2026-12-16)
+
+`core/src/router/`, `core/src/profile.rs`, `Session::fast` and `Session::read_ahead`, and `cli/src/bench.rs`.
+
+- **A fast command is a step like any other.** The router only reads the tree and names a target; `Session` classifies and runs it, so "click Send" still asks. When the rules find no target nothing was done, and the request goes to the engine, with the app counted as unread for the caution rule: no model has seen it.
+- **The session no longer belongs to an engine.** It starts on first use and stays; engines come and go. So a fast command works with no engine set up.
+- **The spec said to read ahead when the talk key goes down; it now says when it is let go.** A snapshot is good for 2 seconds. Speaking takes about that long, and then the words take about 270 ms to be recognised (D28), which is when the reading is done now.
+- **A typed request gains less.** Reading ahead happens when the panel opens, and most people type for longer than 2 seconds. Such a request reads the window when it is sent.
+- **An unused snapshot is deleted after about 2 seconds,** because the driver keeps its labels in a file. Only an app that is already allowed is read, and nobody is asked.
+- **The fast path reads the whole tree.** The size limit protects a model's context, and no model sees this one. A label that the skeleton left out could be the second match. `complete` cannot be used for this: the driver says false even for FixtureApp, whose table has rows out of sight.
+- **Which area scrolls:** the one around the focus, or else the largest in the window. The spec named only the first, and the focus is often in a field that is in no scroll area. The driver gives an area a ref only if there is something to scroll.
+- **"Stop" typed with nothing running** says so and reaches no model.
+- **`make bench` measures the core with the scripted shell,** whose answers come from small programs (`lsappinfo`, `open`, `TargetProbe`). In the app they are direct calls, so bench is the slower of the two. It times the overlay only up to the moment the shell has the news. It does not use an engine unless one is named.
+- **Not done here:** telling a browser's address bar from a field in a page (D25 left it for this milestone). "Press enter" is not a fast command, so the fast path does not need it, and it would loosen the gate. Return there still asks.
+- **Checks:** unit tests cover the grammar, the label rule, the choice of area, the gate on the fast path, a window read ahead that is used, too old, or of another app, and turns that end well with an engine that cannot run.

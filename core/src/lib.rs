@@ -3,6 +3,10 @@
 
 // Private: only the session reaches the driver, and only through the gate (rule 1).
 mod driver;
+// The fast path: fixed commands, matched without a model.
+pub mod router;
+// How long each stage of a turn took, for the latency log.
+pub mod profile;
 // The policy gate: pure, so its types are public.
 pub mod policy;
 // The one door to the driver: every observe and act passes the gate here.

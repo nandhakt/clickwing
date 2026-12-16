@@ -30,11 +30,17 @@ struct Screenshots {
         for line in ["Opened TextEdit", "Reading TextEdit", "Typed in First Text View"] { working.progress(line) }
         try await shoot("panel-2-working", RequestView(model: working))
 
-        let done = model { $0.answer = Answer(text: "TextEdit is open and “hello” is typed.", isError: false, model: "claude-sonnet-5-5") }
+        let done = model { $0.answer = Answer(text: "TextEdit is open and “hello” is typed.", isError: false, fast: false, model: "claude-sonnet-5-5") }
         done.send("Open TextEdit and type hello")
         for line in ["Opened TextEdit", "Reading TextEdit", "Typed in First Text View"] { done.progress(line) }
         try await wait("the answer") { !done.working }
         try await shoot("panel-3-answer", RequestView(model: done))
+
+        let instant = model { $0.answer = Answer(text: "No model was used.", isError: false, fast: true, model: "") }
+        instant.send("Click Save")
+        for line in ["Reading TextEdit", "Clicked Save"] { instant.progress(line) }
+        try await wait("the end") { !instant.working }
+        try await shoot("panel-14-instant", RequestView(model: instant))
 
         let asking = model { $0.during = { Thread.sleep(forTimeInterval: 3) } }
         asking.send("Rename the report")
@@ -47,7 +53,7 @@ struct Screenshots {
             $0.saved.localModels = true
             $0.saved.engine = .ollama
             $0.saved.models = ["ollama": "a-local-model"]
-            $0.answer = Answer(text: "Stopped after 120 seconds without anything from you.", isError: true, model: "")
+            $0.answer = Answer(text: "Stopped after 120 seconds without anything from you.", isError: true, fast: false, model: "")
         }
         failed.send("Sort my notes")
         try await wait("the end") { !failed.working }
@@ -142,7 +148,7 @@ struct Screenshots {
         try await shot("6-practice-not-ready", .practice) { $0.state = .notInstalled }
 
         let core = FakeCore()
-        core.answer = Answer(text: "In a real run I would have typed “hello” in TextEdit.", isError: false, model: "claude-sonnet-5-5")
+        core.answer = Answer(text: "In a real run I would have typed “hello” in TextEdit.", isError: false, fast: false, model: "claude-sonnet-5-5")
         let model = Model(core: core)
         await model.checkEngine()
         model.practise()

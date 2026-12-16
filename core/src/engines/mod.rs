@@ -44,6 +44,8 @@ pub struct TurnEnd {
     pub is_error: bool,
     /// The tools it called, in order.
     pub tools_used: Vec<String>,
+    /// ClickWing did it by its own fixed rules, and no engine was asked.
+    pub fast: bool,
     /// The model that gave the answer, as its reply names it. The panel shows this one, not
     /// the one asked for.
     pub model: String,

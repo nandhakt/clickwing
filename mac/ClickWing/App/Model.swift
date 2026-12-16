@@ -110,6 +110,13 @@ final class Model {
 
     // MARK: One request
 
+    /// A request is about to come: the core reads the front app's window now, so that a command
+    /// that needs no model need not wait for it.
+    func readAhead() {
+        guard !working, access.accessibility else { return }
+        Task.detached(priority: .userInitiated) { [core] in core.readAhead() }
+    }
+
     func send(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !working else { return }
