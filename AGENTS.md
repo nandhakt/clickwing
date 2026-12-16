@@ -126,7 +126,7 @@ read -rs KEY && printf %s "$KEY" | cargo run -q -p clickwing-cli -- --store-key 
 | M14 Consent, confirmation and bring-forward panels, hardware-only input, `TargetProbe` | Done. AT-07, AT-08, AT-19, AT-29 and Safari pass in the app with `make panel-check` on the build Mac (`DECISIONS.md`, D25) |
 | M15 Kill switch: Escape twice, watchdog, stop shortcut, pausing | Done. AT-15 and the stop on input (AT-29) pass on the build Mac with the maintainer's own keys and mouse; the tap going down is a unit test (`DECISIONS.md`, D26). The spoken "stop" is M17 |
 | M16 Onboarding and permission checks | Done. The six steps, the microphone prompt and the practice run were checked by the maintainer in the app (`DECISIONS.md`, D27). AT-28 needs a new person and a release build, so it waits for M22 |
-| M17 Push-to-talk and on-device transcription | Built; unit tests pass, Apple's speech model included. AT-05 and the spoken stop need the maintainer's voice and keys: `make panel-check`, words `speak` and `voice` (`DECISIONS.md`, D28) |
+| M17 Push-to-talk and on-device transcription | Done. AT-05 and the spoken stop pass on the build Mac with the maintainer's own voice and keys, through a Bluetooth microphone (`DECISIONS.md`, D28) |
 | M18 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
