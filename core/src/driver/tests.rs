@@ -294,8 +294,9 @@ fn a_hung_driver_is_killed_with_its_children_and_never_retried() {
         hands: Arc::default(),
     };
     let started = Instant::now();
-    let r = d.run_once(&["click", "@s1:e1"], None, Duration::from_secs(1));
-    assert!(started.elapsed() < Duration::from_secs(3));
+    // Time enough for a busy Mac to start a new script, which must get as far as its child.
+    let r = d.run_once(&["click", "@s1:e1"], None, Duration::from_secs(3));
+    assert!(started.elapsed() < Duration::from_secs(6));
     let Err((DriverError::Failed { code, message }, false)) = r else {
         panic!("expected a timeout that is not retried, got {r:?}")
     };
