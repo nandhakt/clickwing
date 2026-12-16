@@ -61,6 +61,25 @@ struct Screenshots {
         paused.escapeIsGone(because: "ClickWing cannot see you press Escape, because Accessibility is off for it. It goes on by itself once you turn it on.")
         try await shoot("panel-8-no-escape", RequestView(model: paused))
 
+        // Push-to-talk: the empty and the filled panel, during a turn, and when nothing was sent.
+        func hearing(_ name: String, _ text: String, _ model: Model) async throws {
+            model.hears(text)
+            model.microphoneOpen = true
+            try await shoot("panel-\(name)", RequestView(model: model))
+        }
+        try await hearing("9-listening", "", model())
+        try await hearing("10-transcript", "Open the calendar and show me what I have on Thursday afternoon", model())
+        let busy = model { $0.during = { Thread.sleep(forTimeInterval: 3) } }
+        busy.send("Fill in the form")
+        busy.progress("Reading Notes")
+        try await hearing("11-listening-during-a-turn", "", busy)
+        let silent = Model(core: FakeCore(), access: Access(accessibility: true, microphone: .allowed, speech: .ready))
+        silent.didNotHear("ClickWing heard nothing. Hold \(silent.settings.talk.label) while you speak.")
+        try await shoot("panel-12-heard-nothing", RequestView(model: silent))
+        let unasked = model()
+        unasked.didNotHear(unasked.access.cannotListen ?? "")
+        try await shoot("panel-13-no-microphone", RequestView(model: unasked))
+
         try await shoot("panel-6-settings-reset", RequestView(model: model { $0.refused = true }))
     }
 

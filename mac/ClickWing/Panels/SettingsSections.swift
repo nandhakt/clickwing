@@ -217,9 +217,24 @@ struct ShortcutsSection: View {
                     Text("Works in every app.").type(RK.component.helpText).foregroundStyle(RK.color.inkMuted)
                 }
                 Spacer(minLength: 0)
-                ShortcutRecorder(shortcut: model.settings.shortcut) { new in model.change { $0.shortcut = new } }
+                ShortcutRecorder(shortcut: model.settings.shortcut, taken: model.settings.talk) { new in model.change { $0.shortcut = new } }
             }
             if model.shortcutTaken {
+                Callout(
+                    kind: .notice, title: "Another app uses that shortcut", text: "Choose a different one here.")
+            }
+        }
+        Card {
+            HStack(spacing: RK.space.s12) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Hold to speak").type(RK.type.ui).foregroundStyle(RK.color.ink)
+                    Text("Let go to send. Press Escape to discard.")
+                        .type(RK.component.helpText).foregroundStyle(RK.color.inkMuted)
+                }
+                Spacer(minLength: 0)
+                ShortcutRecorder(shortcut: model.settings.talk, taken: model.settings.shortcut) { new in model.change { $0.talk = new } }
+            }
+            if model.talkTaken {
                 Callout(
                     kind: .notice, title: "Another app uses that shortcut", text: "Choose a different one here.")
             }
@@ -258,6 +273,8 @@ struct ShortcutsSection: View {
 /// Shows a shortcut; pressed, it takes the next key combination.
 struct ShortcutRecorder: View {
     let shortcut: Shortcut
+    /// ClickWing's other one.
+    let taken: Shortcut
     let save: (Shortcut) -> Void
     @State private var listener: Any?
 
@@ -273,7 +290,7 @@ struct ShortcutRecorder: View {
 
     private func listen() {
         listener = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if let new = Shortcut(event), new != .stop {
+            if let new = Shortcut(event), new != .stop, new != taken {
                 save(new)
                 stop()
             } else if event.keyCode == kVK_Escape {

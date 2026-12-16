@@ -51,7 +51,7 @@ struct ModelTests {
         let model = Model(core: core)
         shell.model = model
         var shown = 0
-        model.needsPerson = { shown += 1 }
+        model.needsPerson = { _ in shown += 1 }
 
         model.send("open it")
         try await wait("the question") { model.question != nil }

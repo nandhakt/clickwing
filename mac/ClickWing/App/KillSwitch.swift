@@ -143,4 +143,4 @@ final class Ears: @unchecked Sendable {
 }
 
 /// How the person stopped a turn, for the action log.
-enum StopRoute: String { case escape, hotkey, menu, panel, quit }
+enum StopRoute: String { case escape, hotkey, menu, panel, voice, quit }

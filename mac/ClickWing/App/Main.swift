@@ -22,8 +22,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var setup: SetupWindow?
     private var hotKey: HotKey?
     private var stopKey: HotKey?
+    private var talkKey: HotKey?
+    /// Escape while the talk shortcut is held, and after it.
+    private var discardKeys: [HotKey] = []
+    private var talk: PushToTalk?
     private var killSwitch: KillSwitch?
     private var resting: Timer?
+    private var openedToListen = false
 
     func applicationDidFinishLaunching(_: Notification) {
         // The unit tests load the app and make their own parts.
@@ -44,7 +49,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = RequestPanel(model: model) { settings.show() }
         menuBar = MenuBar(model: model, openPanel: { panel.show() }) { settings.show($0) } openSetup: { [weak self] in self?.setup?.show() }
         hotKey = HotKey(1) { panel.toggle() }
-        stopKey = HotKey(2) { [weak model] in model?.stop(.hotkey) }
+        let talk = PushToTalk(model: model)
+        stopKey = HotKey(2) { [weak model] in
+            model?.stop(.hotkey)
+            talk.discard()
+        }
+        talkKey = HotKey(3, released: talk.release, talk.press)
+        discardKeys = [4, 5].map { HotKey($0, talk.discard) }
+        talk.changed = { [weak self] in self?.listening($0) }
+        self.talk = talk
+        Task { await model.access.checkSpeech() }
         killSwitch = KillSwitch(model: model)
         model.turnChanged = { [weak self] in self?.guardTurn() }
         model.gotPaused = { why in
@@ -56,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay = OverlayWindows(model.overlay)
         trusted = TrustedPanel(model: model)
         (self.model, self.panel, self.settings) = (model, panel, settings)
-        model.needsPerson = { panel.show() }
+        model.needsPerson = { panel.show(takingKeys: $0) }
         model.shortcutChanged = { [weak self] in self?.listen() }
         listen()
         // Claude Code is shut down after 10 minutes without a turn.
@@ -80,6 +94,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The panel shows what is heard, and goes again if it was opened for that and nothing came of it.
+    private func listening(_ on: Bool) {
+        guard let model, let panel else { return }
+        if on {
+            openedToListen = !panel.isVisible
+            panel.show(takingKeys: false)
+            let held = model.settings.talk.modifiers
+            for (key, modifiers) in zip(discardKeys, [0, held]) {
+                _ = key.register(Shortcut(key: Shortcut.stop.key, modifiers: modifiers))
+            }
+        } else {
+            for key in discardKeys { key.unregister() }
+            if openedToListen, !model.working, model.notHeard == nil { panel.close() }
+        }
+    }
+
     /// An empty page in TextEdit, behind setup. Without a page TextEdit may open with its file dialog.
     private static func openPractice() {
         let page = FileManager.default.temporaryDirectory.appending(path: "ClickWing practice.txt")
@@ -94,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func listen() {
         guard let model else { return }
         model.shortcutTaken = hotKey?.register(model.settings.shortcut) == false
+        model.talkTaken = talkKey?.register(model.settings.talk) == false
     }
 
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {

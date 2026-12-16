@@ -59,7 +59,8 @@ struct RequestView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: RK.space.s12) {
             header.zIndex(1)
-            entry
+            if let heard = model.hearing { HearingBlock(model: model, heard: heard) } else { entry }
+            if let why = model.notHeard { NotHeardCallout(model: model, why: why, openSettings: openSettings) }
             if model.settingsRefused { RefusedCallout(model: model) }
             if !model.request.isEmpty {
                 Rectangle().fill(RK.color.line).frame(height: RK.component.borderWidth)
@@ -78,6 +79,7 @@ struct RequestView: View {
             if model.settings.mode == .dryRun { StatusChip(kind: .neutral, text: "Dry-run") }
             switch model.state {
             case .idle: EmptyView()
+            case .listening: StatusChip(kind: .progress, text: "Listening")
             case .working: StatusChip(kind: .progress, text: model.stopping ? "Stopping" : "Working")
             case .paused: StatusChip(kind: .attention, text: "Paused")
             case .waiting: StatusChip(kind: .attention, text: "Waiting for you")
@@ -112,6 +114,40 @@ struct RequestView: View {
         text = ""
     }
 
+}
+
+/// What push-to-talk hears, in the place of the text field.
+struct HearingBlock: View {
+    let model: Model
+    let heard: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RK.space.s4) {
+            Text(verbatim: !heard.isEmpty ? heard : model.microphoneOpen ? "Speak now" : "One moment").type(RK.type.body)
+                .foregroundStyle(heard.isEmpty ? RK.color.inkMuted : RK.color.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(model.working ? "Say “stop” to end the request." : "Let go of the keys to send. Press Escape to discard.")
+                .type(RK.type.label).foregroundStyle(RK.color.inkMuted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct NotHeardCallout: View {
+    let model: Model
+    let why: String
+    let openSettings: () -> Void
+
+    var body: some View {
+        Callout(kind: .notice, title: "Nothing was sent", text: why) {
+            if model.access.microphone == .denied {
+                OpenPane(pane: .microphone)
+            } else if model.access.cannotListen != nil {
+                Button("Open Settings", action: openSettings).buttonStyle(.rkSecondary)
+            }
+        }
+    }
 }
 
 /// The request, its steps, and how it ended or what it waits for.

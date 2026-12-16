@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # CLICKWING_TEST_ONLY. The checks of ClickWing that need a person's own clicks and keys: the
-# trusted panels (AT-07, AT-08, AT-19, AT-29, Safari) and stopping (AT-15). `make panel-check`
-# runs it.
+# trusted panels (AT-07, AT-08, AT-19, AT-29, Safari), stopping (AT-15) and speaking (AT-05).
+# `make panel-check` runs it.
 #
 # A stand-in model on loopback asks for the steps; no plan, key or network is used. It knows one
 # word for each check, typed in ClickWing's request panel, and says here what to do and whether
@@ -271,7 +271,26 @@ def switch():
     return False
 
 
+def speak():
+    """AT-05. The first request runs; nothing may come of the second."""
+    def judge(mine):
+        time.sleep(30)
+        if Model.requests == mine:
+            print("PASS  speak: nothing was sent. (It counts only if you did say the second one.)", flush=True)
+        else:
+            print("FAIL  speak: another request arrived", flush=True)
+
+    result = yield from next_item()
+    print(f"   the request you spoke ran: {status(result)}", flush=True)
+    if status(result) != "executed":
+        return False
+    print("   now hold the keys again, say confirm, and press Escape BEFORE you let go. Then do nothing for 30 seconds.", flush=True)
+    threading.Thread(target=judge, args=(Model.requests,), daemon=True).start()
+    return None
+
+
 CHECKS = {
+    "speak": (speak, "AT-05: do not type this one. Hold Control + Shift + Space, say the word speak, and let go. Then do what it says here."),
     "confirm": (confirm, "AT-07: answer with Do it. The sheet's Send is outlined. (The first time, ClickWing also asks to use FixtureApp: choose This session.)"),
     "wait": (wait, "AT-07: answer nothing, not even when the panel asks. It cancels itself after 30 seconds."),
     "attack": (attack, "AT-08: hands off the mouse and keyboard, and answer nothing, until the panel is gone. Another program clicks and types at the panel for a few seconds; the panel stays, and cancels itself after 30 seconds. Every made-up answer is in the action log, refused."),
@@ -281,6 +300,7 @@ CHECKS = {
     "escape": (stopped_by("escape"), "AT-15: ClickWing clicks Next item in FixtureApp again and again. Once the number beside it goes up, press Escape twice. (If ClickWing first asks to use FixtureApp, choose This session.)"),
     "hotkey": (stopped_by("hotkey"), "The same, stopped with Control + Option + Escape."),
     "menu": (stopped_by("menu"), "The same, stopped with Stop in ClickWing's menu."),
+    "voice": (stopped_by("voice"), "The same, stopped by voice: hold Control + Shift + Space and say stop."),
     "touch": (touch, "AT-29: the typing takes half a second, so be moving already: when the panel asks, move the mouse in circles, press Command + Return with the other hand, and keep moving. ClickWing stops, gives the front back and pauses. Then press Continue."),
     "switch": (switch, "While ClickWing clicks Next item, switch to another app with Command + Tab, or click in one, until ClickWing says it is paused. It must leave you there. Then press Continue."),
     "safari": (forward("Safari", "Message", "executed"), "Safari: first send the word page, which opens the test page in Safari; then bring any other app to the front. Allow Safari, then Allow again."),
@@ -289,6 +309,7 @@ CHECKS = {
 
 class Model(BaseHTTPRequestHandler):
     running = None
+    requests = 0
 
     def log_message(self, *_):
         pass
@@ -312,7 +333,9 @@ class Model(BaseHTTPRequestHandler):
             if last["role"] == "user":
                 if Model.running:
                     print(f"FAIL  {Model.word}: the turn was stopped before it ended", flush=True)
-                Model.word, Model.running = last["content"].strip().lower(), None
+                Model.requests += 1
+                # A spoken word comes as a sentence: "Speak."
+                Model.word, Model.running = last["content"].strip(" .!?").lower(), None
                 if Model.word == "page":
                     subprocess.run(["open", "-a", "Safari", ROOT / "fixture/pages/richtext.html"])
                     say = "The page is open."
@@ -379,6 +402,7 @@ def self_test():
         raise AssertionError("asked again")
     except AnsweredNotNow:
         pass
+    assert play(speak, [page("Next item"), {"status": "denied_by_policy"}]) is False
     server = HTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     sent = json.dumps({"messages": [{"role": "system", "content": "x" * 8000}, {"role": "user", "content": "words"}]})

@@ -4,7 +4,7 @@ import Observation
 /// What the panel, the menu and the Settings window show. Held in memory only.
 @MainActor @Observable
 final class Model {
-    enum State { case idle, working, paused, waiting }
+    enum State { case idle, listening, working, paused, waiting }
 
     /// `ask_user`: written by the model, so it is drawn as model content.
     struct Question {
@@ -21,6 +21,7 @@ final class Model {
     /// Why the last change was not saved.
     private(set) var saveProblem: String?
     var shortcutTaken = false
+    var talkTaken = false
     private(set) var engineStates: [EngineId: EngineState] = [:]
 
     private(set) var working = false
@@ -40,10 +41,18 @@ final class Model {
     /// Set while a turn runs, if no other app has the stop shortcut.
     var stopShortcutWorks = false
 
+    /// What push-to-talk has heard so far; nil when it is not listening.
+    private(set) var hearing: String?
+    /// The microphone is open. It takes a moment after the keys go down.
+    var microphoneOpen = false
+    /// Why nothing that was said was sent, in ClickWing's words.
+    private(set) var notHeard: String?
+
     @ObservationIgnored private var held: Reply<Bool>?
 
     @ObservationIgnored var openPractice: () -> Void = {}
-    @ObservationIgnored var needsPerson: () -> Void = {}
+    /// The panel has something for the person. With true it takes the keyboard.
+    @ObservationIgnored var needsPerson: (Bool) -> Void = { _ in }
     /// A turn begins, before its first step, or has ended.
     @ObservationIgnored var turnChanged: () -> Void = {}
     @ObservationIgnored var gotPaused: (String) -> Void = { _ in }
@@ -58,7 +67,7 @@ final class Model {
         settingsRefused = core.settingsRefused()
     }
 
-    var state: State { question != nil || asking != nil ? .waiting : paused != nil ? .paused : working ? .working : .idle }
+    var state: State { hearing != nil ? .listening : question != nil || asking != nil ? .waiting : paused != nil ? .paused : working ? .working : .idle }
 
     // MARK: Settings
 
@@ -69,7 +78,7 @@ final class Model {
         guard new != settings || settingsRefused else { return }
         do {
             try core.saveSettings(settings: new)
-            let shortcut = new.shortcut != settings.shortcut
+            let shortcut = new.shortcut != settings.shortcut || new.talk != settings.talk
             (settings, settingsRefused, saveProblem) = (new, false, nil)
             if shortcut { shortcutChanged() }
         } catch {
@@ -102,7 +111,7 @@ final class Model {
     func send(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !working else { return }
-        (request, lines, answer, problem, practised) = (text, [], nil, nil, false)
+        (request, lines, answer, problem, practised, notHeard) = (text, [], nil, nil, false, nil)
         access.refresh()
         guard access.accessibility else {
             problem = "ClickWing may not use other apps yet. Turn it on in System Settings, under Privacy & Security, "
@@ -131,6 +140,18 @@ final class Model {
             if let usual = modeAfterPractice { change { $0.mode = usual } }
             modeAfterPractice = nil
         }
+    }
+
+    // MARK: Push-to-talk
+
+    func hears(_ text: String?) {
+        if text != nil { notHeard = nil } else { microphoneOpen = false }
+        hearing = text
+    }
+
+    func didNotHear(_ why: String) {
+        notHeard = why
+        needsPerson(false)
     }
 
     // MARK: Setup's practice run
@@ -229,7 +250,7 @@ final class Model {
     func ask(_ question: Question) {
         guard working, !stopping else { return question.reply.give(nil) }
         self.question = question
-        needsPerson()
+        needsPerson(true)
     }
 
     /// Opens the trusted panel. The turn waits for `decide`.
@@ -354,6 +375,11 @@ extension AppSettings {
     var shortcut: Shortcut {
         get { Shortcut(key: panelKey, modifiers: panelModifiers) }
         set { (panelKey, panelModifiers) = (newValue.key, newValue.modifiers) }
+    }
+
+    var talk: Shortcut {
+        get { Shortcut(key: talkKey, modifiers: talkModifiers) }
+        set { (talkKey, talkModifiers) = (newValue.key, newValue.modifiers) }
     }
 
     /// The model asked for. The panel names the one that answered.

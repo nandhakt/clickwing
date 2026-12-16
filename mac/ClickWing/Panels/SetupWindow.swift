@@ -10,7 +10,7 @@ enum SetupStep: Int, CaseIterable {
         case .engine: "Choose the AI"
         case .accessibility: "Let ClickWing use your apps"
         case .voice: "Speak your requests"
-        case .shortcuts: "Two shortcuts to know"
+        case .shortcuts: "The shortcuts to know"
         case .practice: "Try it without risk"
         }
     }

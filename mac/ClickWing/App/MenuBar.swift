@@ -37,6 +37,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     static func items(_ model: Model) -> [NSMenuItem] {
         let state = switch model.state {
         case .idle: "Ready"
+        case .listening: "Listening"
         case .working: "Working"
         case .paused: "Paused"
         case .waiting: "Waiting for you"

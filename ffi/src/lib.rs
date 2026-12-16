@@ -68,6 +68,8 @@ pub struct AppSettings {
     pub caution_rule: bool,
     pub panel_key: u32,
     pub panel_modifiers: u32,
+    pub talk_key: u32,
+    pub talk_modifiers: u32,
 }
 
 #[uniffi::remote(Record)]

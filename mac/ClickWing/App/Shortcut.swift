@@ -54,10 +54,13 @@ final class HotKey {
     private var registered: EventHotKeyRef?
     private let id: UInt32
     private let pressed: () -> Void
+    private let released: () -> Void
 
-    init(_ id: UInt32, _ pressed: @escaping () -> Void) {
-        (self.id, self.pressed) = (id, pressed)
-        var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    init(_ id: UInt32, released: @escaping () -> Void = {}, _ pressed: @escaping () -> Void) {
+        (self.id, self.pressed, self.released) = (id, pressed, released)
+        let kinds = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         // Kept for as long as the app runs, so the pointer to it stays good.
         InstallEventHandler(
             GetApplicationEventTarget(),
@@ -69,12 +72,13 @@ final class HotKey {
                     event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
                     MemoryLayout<EventHotKeyID>.size, nil, &which)
                 let key = Unmanaged<HotKey>.fromOpaque(me).takeUnretainedValue()
+                let down = GetEventKind(event) == UInt32(kEventHotKeyPressed)
                 return MainActor.assumeIsolated {
                     guard which.id == key.id else { return OSStatus(eventNotHandledErr) }
-                    key.pressed()
+                    down ? key.pressed() : key.released()
                     return noErr
                 }
-            }, 1, &kind, Unmanaged.passRetained(self).toOpaque(), nil)
+            }, kinds.count, kinds, Unmanaged.passRetained(self).toOpaque(), nil)
     }
 
     /// False when another app has it.

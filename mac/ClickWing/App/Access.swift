@@ -66,12 +66,24 @@ final class Access {
         refresh()
     }
 
+    /// Why push-to-talk cannot start. A model not yet looked for is found out by trying.
+    var cannotListen: String? {
+        switch (microphone, speech) {
+        case (.notAsked, _): "ClickWing may not use the microphone yet. Allow it in Settings, under Privacy."
+        case (.denied, _): "The microphone is off for ClickWing. Turn it on in System Settings, under Privacy & Security, Microphone."
+        case (_, .missing), (_, .failed): Dictation.Failed.noModel.localizedDescription
+        case (_, .downloading): "The speech model is still downloading."
+        case (_, .unsupported(let why)): why
+        case (.allowed, .unknown), (.allowed, .ready): nil
+        }
+    }
+
     // MARK: Apple's speech model, for the language this Mac uses
 
     func checkSpeech() async {
         guard live else { return }
         if case .downloading = speech { return }
-        guard let model = await Self.transcriber() else {
+        guard let model = await Dictation.transcriber() else {
             let language = Locale.current.localizedString(forLanguageCode: Locale.current.language.languageCode?.identifier ?? "")
             speech = .unsupported("macOS has no speech model for \(language ?? "this Mac's language") yet. You can type your requests.")
             return
@@ -80,7 +92,7 @@ final class Access {
     }
 
     func fetchSpeech() async {
-        guard live, let model = await Self.transcriber() else { return }
+        guard live, let model = await Dictation.transcriber() else { return }
         speech = .downloading(0)
         do {
             // Nil when there is nothing left to download.
@@ -99,11 +111,5 @@ final class Access {
         } catch {
             speech = .failed(error.localizedDescription)
         }
-    }
-
-    private static func transcriber() async -> SpeechTranscriber? {
-        guard SpeechTranscriber.isAvailable, let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current)
-        else { return nil }
-        return SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
     }
 }

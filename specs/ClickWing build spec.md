@@ -51,7 +51,7 @@ Open questions:
 
 - [ ] Trademark and domain check for the name ClickWing: none is recorded in this repository.
 - [ ] The bundle ID's domain. The maintainer confirms `com.replacekit.clickwing` before M22; until then nothing public is built.
-- [ ] Default shortcuts for the panel and push-to-talk. Control + Space is taken by macOS input-source switching, so the spec uses Control + Option + Space as a placeholder.
+- [ ] Default shortcuts for the panel and push-to-talk. Control + Space is taken by macOS input-source switching, so the spec uses Control + Option + Space for the panel and Control + Shift + Space for push-to-talk as placeholders.
 - [ ] Ask Anthropic to confirm that desktop control through Claude Code counts as ordinary use on a Claude plan.
 - [ ] Which Apple Developer account signs the releases.
 - [x] What the action log stores: app, step type and decision, never control labels. There is no detailed setting (rule 3).
@@ -331,8 +331,9 @@ ClickWing takes requests by keyboard or push-to-talk, reads apps as text first, 
 
 - Engine: Apple `SpeechAnalyzer` with a `SpeechTranscriber` module, on the Mac. The language model is fetched through `AssetInventory` during onboarding.
 - Audio comes from an `AVAudioEngine` input tap. Buffers are never written to disk and never sent to a provider in 1.0.
-- Push-to-talk: hold the key to speak, release to send, Escape to discard. Partial results show live in the panel.
-- The words "stop" and "cancel", spoken alone while the key is held, abort the current turn without reaching a model.
+- Push-to-talk: hold the shortcut to speak, release to send, Escape to discard. Partial results show live in the panel, which opens without taking the keyboard. The microphone is open only while the shortcut is held, and for a tenth of a second after it, so that the last word is whole.
+- The shortcut is a system-registered hotkey, as the panel's is. If it is held for 60 seconds, listening ends and nothing is sent: a release that macOS did not report must not leave the microphone open.
+- The words "stop" and "cancel", spoken alone while the key is held, abort the current turn without reaching a model. While a turn runs they act as soon as they are heard, before the release. With no turn running they do nothing. Anything else said during a turn is not sent, and the panel says so.
 
 ### Reading apps as text
 
@@ -674,7 +675,7 @@ While a turn is active a pill reads "ClickWing is working in Mail. Press Escape 
 2. Choose an engine. An installed Claude Code is detected and shows its sign-in state; API key and Ollama are the alternatives.
 3. Grant Accessibility, with a live check that turns green.
 4. Grant Microphone and fetch the speech model. Skippable for typed-only use.
-5. Set the two shortcuts.
+5. Set the two shortcuts, the panel's and push-to-talk's.
 6. A practice run in Dry-run against TextEdit, on an empty page that ClickWing opens behind the window.
 
 Setup opens at every launch until it has been finished once, and from the menu at any time. Step 3 cannot be passed without the permission. The permissions are also shown, live, in Settings under Privacy, and a request made without Accessibility says what is missing and starts nothing.
