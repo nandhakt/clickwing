@@ -223,7 +223,7 @@ fn the_model_reads_whole_trees_capped_by_a_skeleton_and_the_re_read_reads_contro
     let big = "x".repeat(28_000);
     let snap = |name: &str| {
         format!(
-            r#"{{"ok":true,"data":{{"snapshot_id":"s1","window":{{"id":"w-1"}},"tree":{{"role":"window","children":[{{"role":"button","name":"{name}","ref_id":"@s1:e1"}}]}}}}}}"#
+            r#"{{"ok":true,"data":{{"snapshot_id":"s1","complete":true,"window":{{"id":"w-1"}},"tree":{{"role":"window","children":[{{"role":"button","name":"{name}","ref_id":"@s1:e1"}}]}}}}}}"#
         )
     };
     let script = format!(
@@ -245,6 +245,7 @@ fn the_model_reads_whole_trees_capped_by_a_skeleton_and_the_re_read_reads_contro
         s.tree.to_string().contains("Save"),
         "the skeleton came back"
     );
+    assert!(!s.complete, "the model is told that parts are missing");
     let _ = d.verify("@s1:e1");
     let calls = fs::read_to_string(dir.join("stub.calls")).unwrap();
     let calls: Vec<&str> = calls.lines().collect();

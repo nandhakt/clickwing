@@ -26,6 +26,8 @@ func panel() -> (pid: pid_t, frame: CGRect)? {
     return (pid, frame)
 }
 
+for _ in 0..<150 where panel() == nil { usleep(100_000) }
+usleep(1_000_000) // past the half second in which the panel takes no answer but Cancel
 guard let (pid, frame) = panel() else { stop("no panel is open") }
 let notes = NSRunningApplication.runningApplications(withBundleIdentifier: CommandLine.arguments.dropFirst().first ?? "").first
 

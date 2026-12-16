@@ -34,6 +34,7 @@ mac:  ## build the app with the core in it, and run its tests
 	$(XCODE) test
 
 dev:  ## build the app and open it
+	@! pgrep -xq ClickWing || { echo "quit ClickWing first: an open one would stay the old build"; exit 1; }
 	$(XCODE) build
 	open $(APP)
 
@@ -52,8 +53,12 @@ test-integration:
 
 # The trusted panels, which only a person can answer: AT-07, AT-08, AT-19, AT-29 and Safari. It
 # posts made-up clicks and keys at the panel (AT-08), so nobody else may use the Mac meanwhile.
+# ClickWing uses no app that names no team, so the fixture apps are signed as ClickWing itself is.
 panel-check: dev
-	fixture/FixtureApp/build.sh
+	@name="$$(codesign -dvv $(APP) 2>&1 | sed -n 's/^Authority=//p' | head -1)"; \
+	id="$$(security find-identity -v -p codesigning | grep -F "\"$${name:-none}\"" | awk 'NR==1 {print $$2}')"; \
+	test -n "$$id" || { echo "ClickWing is signed ad hoc: name a signing identity in mac/Local.xcconfig"; exit 1; }; \
+	SIGN_ID="$$id" fixture/FixtureApp/build.sh
 	swiftc -swift-version 5 -target arm64-apple-macos26.0 fixture/PostInput/main.swift -o build/PostInput
 	fixture/panel-check.py
 

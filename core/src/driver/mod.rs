@@ -246,6 +246,8 @@ impl Driver {
         let window = data["window"]["id"].as_str().unwrap_or("").to_string();
         if tokens(&data["tree"]) > MAX_TREE_TOKENS {
             data = self.run(&snapshot_args(app, root, View::Skeleton), None)?;
+            // The driver can call its skeleton complete; to the model it never is.
+            data["complete"] = false.into();
         }
         let ms = started.elapsed().as_millis();
         let (snap, facts) = read_snapshot(app, data)?;

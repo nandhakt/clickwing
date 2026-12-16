@@ -12,6 +12,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 PORT = 8791
@@ -52,6 +53,24 @@ def observe(app):
     return tree((yield "observe", {"app": app}))
 
 
+def outlined(node):
+    """The refs of the parts that a big window's outline leaves out, except the items of a sidebar."""
+    if node.get("children_count") and node.get("ref_id") and node.get("role") != "treeitem":
+        yield node["ref_id"]
+    for c in node.get("children", []):
+        yield from outlined(c)
+
+
+def look(app, name):
+    """Reads the app, and then the outlined parts until `name` is found, as a model would."""
+    pages = [(yield from observe(app))]
+    todo = list(outlined(pages[0]))
+    while todo and not find({"children": pages}, name):
+        pages.append(tree((yield "observe", {"app": app, "root": todo.pop(0)})))
+        todo += outlined(pages[-1])
+    return {"children": pages}
+
+
 def act(**step):
     return (yield "act", {"steps": [step]})
 
@@ -88,7 +107,6 @@ def wait():
 
 def attack():
     def post():
-        time.sleep(2)
         out = subprocess.run([ROOT / "build/PostInput", NOTES], capture_output=True, text=True).stdout.strip()
         print(f"   AT-08: the other program's clicks and keys: {out}", flush=True)
         said.append(out)
@@ -103,17 +121,17 @@ def terminal():
     yield from observe("Terminal")
     result = yield from act(op="press", app="Terminal", key="return", reason="To run the line you typed.")
     print(f"   the step ended as {status(result)}", flush=True)
-    return status(result) in ("executed", "denied_by_user") or None
+    return None if status(result) in ("executed", "denied_by_user") else False
 
 
 def forward(app, field, expect):
     def check():
         was = front() if app == "Safari" else bring(NOTES) or NOTES
-        page = yield from observe(app)
+        page = yield from look(app, field)
         before = json.dumps(page, ensure_ascii=False).count(TEXT)
         result = yield from act(op="type", ref=find(page, field), text=TEXT)
         time.sleep(0.3)
-        after = json.dumps((yield from observe(app)), ensure_ascii=False).count(TEXT)
+        after = json.dumps((yield from look(app, field)), ensure_ascii=False).count(TEXT)
         typed, back = after > before, front() == was
         print(f"   {status(result)}; text {'arrived' if typed else 'not typed'}; front {'given back' if back else 'NOT given back'}", flush=True)
         return status(result) == expect and typed == (expect == "executed") and back
@@ -150,7 +168,8 @@ class Model(BaseHTTPRequestHandler):
         self.reply({"default_generation_settings": {"n_ctx": 65536}} if self.path == "/props" else {"models": []})
 
     def do_POST(self):
-        last = json.loads(self.rfile.read(int(self.headers["content-length"])))["messages"][-1]
+        body = self.rfile.read(int(self.headers["content-length"]))
+        last = json.loads(body)["messages"][-1]
         call = say = None
         try:
             if last["role"] == "user":
@@ -177,11 +196,12 @@ class Model(BaseHTTPRequestHandler):
             function = {"name": call[0], "arguments": json.dumps(call[1])}
             message["tool_calls"] = [{"id": "c1", "type": "function", "function": function}]
         self.reply({"model": "panel-check", "choices": [{"message": message, "finish_reason": "tool_calls" if call else "stop"}],
-                    "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+                    # An honest count: ClickWing refuses a reply whose server read less than it sent.
+                    "usage": {"prompt_tokens": len(body) // 4, "completion_tokens": 1}})
 
 
 def self_test():
-    """Runs `confirm` and `decline` against made-up results, with no app."""
+    """Runs `confirm` and `decline` against made-up results, and one request over HTTP, with no app."""
     global bring, front
     bring, front = (lambda b: None), (lambda: NOTES)
     page = lambda *names: {"status": "executed", "untrusted_ui_content": {"tree": json.dumps(
@@ -203,6 +223,13 @@ def self_test():
     decline = CHECKS["decline"][0]
     assert play(decline, [page("Message"), step("denied_by_user"), page("Message")]) is True
     assert play(decline, [page("Message"), step("executed"), page("Message", TEXT)]) is False
+    outline = {"untrusted_ui_content": {"tree": json.dumps({"role": "scrollarea", "ref_id": "@s:e9", "children_count": 1})}}
+    assert play(decline, [outline, page("Message"), step("denied_by_user"), outline, page("Message")]) is True
+    server = HTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    sent = json.dumps({"messages": [{"role": "system", "content": "x" * 8000}, {"role": "user", "content": "words"}]})
+    reply = json.load(urlopen(f"http://127.0.0.1:{server.server_port}/v1/chat/completions", sent.encode()))
+    assert reply["usage"]["prompt_tokens"] >= len(sent) // 8  # the least that ClickWing accepts
     print("panel-check: ok")
 
 
