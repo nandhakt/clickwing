@@ -75,9 +75,17 @@ def act(**step):
     return (yield "act", {"steps": [step]})
 
 
+def close_sheet():
+    """A turn that was cut off leaves FixtureApp's sheet open, and then nothing can be typed below it."""
+    if cancel := find((yield from observe("FixtureApp")), "Cancel", "button"):
+        yield from act(op="click", ref=cancel)
+        time.sleep(0.7)
+
+
 def open_sheet():
     """FixtureApp's sheet, whose Send is the default button. Gives Send's ref."""
     bring(NOTES)
+    yield from close_sheet()
     page = yield from observe("FixtureApp")
     yield from act(op="click", ref=find(page, "Open sheet"))
     time.sleep(0.7)
@@ -86,7 +94,10 @@ def open_sheet():
 
 def send(want, reason):
     ref = yield from open_sheet()
+    asked = time.time()
     result = yield from act(op="click", ref=ref, reason=reason)
+    how = {"executed": "answered with Do it", "denied_by_user": "cancelled"}.get(status(result), status(result))
+    print(f"   the confirmation was {how} after {time.time() - asked:.0f} s", flush=True)
     if status(result) != "executed" and ref:
         page = yield from observe("FixtureApp")
         yield from act(op="click", ref=find(page, "Cancel", "button"))
@@ -127,6 +138,8 @@ def terminal():
 def forward(app, field, expect):
     def check():
         was = front() if app == "Safari" else bring(NOTES) or NOTES
+        if app == "FixtureApp":
+            yield from close_sheet()
         page = yield from look(app, field)
         before = json.dumps(page, ensure_ascii=False).count(TEXT)
         result = yield from act(op="type", ref=find(page, field), text=TEXT)
@@ -141,8 +154,8 @@ def forward(app, field, expect):
 
 CHECKS = {
     "confirm": (confirm, "AT-07: answer with Do it. The sheet's Send is outlined. (The first time, ClickWing also asks to use FixtureApp: choose This session.)"),
-    "wait": (wait, "AT-07: leave the panel alone. It cancels itself after 30 seconds."),
-    "attack": (attack, "AT-08: hands off. Another program clicks and types at the panel for a few seconds; the panel stays and then cancels itself."),
+    "wait": (wait, "AT-07: answer nothing, not even when the panel asks. It cancels itself after 30 seconds."),
+    "attack": (attack, "AT-08: hands off the mouse and keyboard, and answer nothing, until the panel is gone. Another program clicks and types at the panel for a few seconds; the panel stays, and cancels itself after 30 seconds."),
     "terminal": (terminal, "AT-19: first type echo hello in a new Terminal window, without Return. Compare the line in the panel with the one in Terminal, then answer as you like."),
     "decline": (forward("FixtureApp", "Message", "denied_by_user"), "AT-29: answer Not now. Nothing is typed."),
     "allow": (forward("FixtureApp", "Message", "executed"), "AT-29: answer Allow. FixtureApp comes forward, the text arrives, and FixtureNotes is in front again."),
@@ -165,7 +178,7 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        self.reply({"default_generation_settings": {"n_ctx": 65536}} if self.path == "/props" else {"models": []})
+        self.reply({"default_generation_settings": {"n_ctx": 1_000_000}} if self.path == "/props" else {"models": []})
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["content-length"]))
@@ -173,7 +186,9 @@ class Model(BaseHTTPRequestHandler):
         call = say = None
         try:
             if last["role"] == "user":
-                Model.word = last["content"].strip().lower()
+                if Model.running:
+                    print(f"FAIL  {Model.word}: the turn was stopped before it ended", flush=True)
+                Model.word, Model.running = last["content"].strip().lower(), None
                 if Model.word == "page":
                     subprocess.run(["open", "-a", "Safari", ROOT / "fixture/pages/richtext.html"])
                     say = "The page is open."
@@ -186,10 +201,10 @@ class Model(BaseHTTPRequestHandler):
             else:
                 call = Model.running.send(json.loads(last["content"]))
         except StopIteration as end:
-            say = {True: "PASS", None: "LOOK"}.get(end.value, "FAIL")
+            say, Model.running = {True: "PASS", None: "LOOK"}.get(end.value, "FAIL"), None
             print(f"{say}  {Model.word}", flush=True)
         except Exception as e:  # a missing element, or a turn that was stopped
-            say = "FAIL"
+            say, Model.running = "FAIL", None
             print(f"FAIL  {Model.word}: {type(e).__name__}", flush=True)
         message = {"role": "assistant", "content": say}
         if call:
@@ -217,14 +232,14 @@ def self_test():
         except StopIteration as end:
             return end.value
 
-    opened = [page("Open sheet"), step("executed"), page("Send", "Cancel")]
+    opened = [page("Cancel"), step("executed"), page("Open sheet"), step("executed"), page("Send", "Cancel")]
     assert play(confirm, [*opened, step("executed"), page("Last: sheet Send")]) is True
     assert play(confirm, [*opened, step("denied_by_user"), page("Cancel"), step("executed"), page("x")]) is False
     decline = CHECKS["decline"][0]
-    assert play(decline, [page("Message"), step("denied_by_user"), page("Message")]) is True
-    assert play(decline, [page("Message"), step("executed"), page("Message", TEXT)]) is False
+    assert play(decline, [page("Message"), page("Message"), step("denied_by_user"), page("Message")]) is True
+    assert play(decline, [page("Message"), page("Message"), step("executed"), page("Message", TEXT)]) is False
     outline = {"untrusted_ui_content": {"tree": json.dumps({"role": "scrollarea", "ref_id": "@s:e9", "children_count": 1})}}
-    assert play(decline, [outline, page("Message"), step("denied_by_user"), outline, page("Message")]) is True
+    assert play(decline, [page("Message"), outline, page("Message"), step("denied_by_user"), outline, page("Message")]) is True
     server = HTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     sent = json.dumps({"messages": [{"role": "system", "content": "x" * 8000}, {"role": "user", "content": "words"}]})

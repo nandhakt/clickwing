@@ -122,13 +122,13 @@ read -rs KEY && printf %s "$KEY" | cargo run -q -p clickwing-cli -- --store-key 
 | M11 Conformance check and per-turn limits | Done. AT-16 and AT-20 pass (`DECISIONS.md`, D22) |
 | M12 Menu bar, request panel, settings | Done. AT-01 (through the panel, with a stand-in model) and AT-18 pass on the build Mac (`DECISIONS.md`, D23). |
 | M13 Overlay, working indicator, `annotate`, Dry-run drawing | Done. AT-02 passes on the build Mac, with a stand-in model (`DECISIONS.md`, D24). The pill names the menu bar's Stop until M15 adds the double Escape |
-| M14 Consent, confirmation and bring-forward panels, hardware-only input, `TargetProbe` | Built; unit tests and the sheet scenario pass. Waiting on the maintainer's `make panel-check` for AT-07, AT-08, AT-19, AT-29 and Safari with real clicks (`DECISIONS.md`, D25) |
+| M14 Consent, confirmation and bring-forward panels, hardware-only input, `TargetProbe` | Built; unit tests and the sheet scenario pass. AT-07, AT-08, AT-19 and Safari pass in the app. Waiting on the maintainer for `allow` in `make panel-check` (AT-29) (`DECISIONS.md`, D25) |
 | M15 to M23 | Not started. M8 was removed with Codex |
 
 ### Waiting on the maintainer
 
 - **The bundle ID's domain**, before M22.
-- **`make panel-check`**, to finish M14.
+- **The word `allow` in `make panel-check`**, to finish M14.
 
 Owed before M23 (`DECISIONS.md`, D21): AT-03 once more on the local model, then remove it and stop Ollama.
 
