@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import SwiftUI
 import Testing
 @testable import ClickWing
 
@@ -9,7 +10,7 @@ struct ShortcutTests {
 
     @Test func theDefaultsAreFreeInMacOS() {
         #expect(defaults.talk.isAlone && defaults.talk.label == "Right Option" && defaults.talk.held == UInt32(optionKey))
-        #expect(defaults.shortcut.label == "⌥ ⇧ Space")
+        #expect(defaults.shortcut.label == "Option + Shift + Space")
         let all = SystemShortcuts.enabled()
         #expect(all.count > 20, "macOS gave its list")
         #expect(SystemShortcuts.clash(with: defaults.shortcut, on: all) == nil && SystemShortcuts.clash(with: defaults.talk, on: all) == nil)
@@ -28,12 +29,47 @@ struct ShortcutTests {
 
         let model = Model(core: FakeCore())
         func read(_ shortcut: Shortcut, on: [Shortcut]) -> String {
-            spoken(ShortcutCard(model: model, title: "Panel", help: "", shortcut: shortcut, other: (.stop, ""), isTaken: false, onThisMac: on) { _ in })
+            spoken(ShortcutCard(model: model, title: "Panel", help: "", shortcut: shortcut, usual: shortcut, other: (.stop, ""), isTaken: false, onThisMac: on) { _ in })
                 .map(\.text).joined(separator: "\n")
         }
         let warned = read(space(controlKey | optionKey), on: [])
         #expect(warned.contains("“Select next source in Input menu”") && warned.contains("off on this Mac") && warned.contains("Change"), "\(warned)")
         #expect(!read(defaults.shortcut, on: []).contains("macOS uses"))
+    }
+
+    @Test func theUsualShortcutIsOnePressAwayAndInWords() {
+        #expect(defaults.shortcut.label == "Option + Shift + Space" && defaults.talk.label == "Right Option")
+        let core = FakeCore()
+        core.saved.talk = Shortcut(key: UInt32(kVK_Space), modifiers: UInt32(controlKey | shiftKey))
+        let model = Model(core: core)
+        func read() -> String { spoken(VStack { ShortcutsSection(model: model) }).map(\.text).joined(separator: "\n") }
+        #expect(read().contains("Use Right Option") && !read().contains("Use Option + Shift + Space"), "\(read())")
+        model.change { $0.talk = defaults.talk }
+        #expect(!read().contains("Use Right Option"))
+    }
+
+    @Test func aKeyOnTheLeftIsRefusedWithAReason() {
+        func event(_ type: NSEvent.EventType, _ key: Int, _ flags: UInt) -> NSEvent {
+            NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: .init(rawValue: flags), timestamp: 0, windowNumber: 0, context: nil,
+                characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(key))!
+        }
+        let (option, shift) = (NSEvent.ModifierFlags.option.rawValue, NSEvent.ModifierFlags.shift.rawValue)
+        func last(_ events: [NSEvent], canBeAlone: Bool = true) -> ShortcutChoice.Heard? {
+            var choice = ShortcutChoice(canBeAlone: canBeAlone)
+            return events.map { choice.hear($0) }.last
+        }
+        let up = event(.flagsChanged, kVK_Option, 0)
+        let left = event(.flagsChanged, kVK_Option, option | 0x20)
+        #expect(last([left, up]) == .onTheLeft)
+        #expect(last([left, up], canBeAlone: false) == .nothing)
+        #expect(last([event(.flagsChanged, kVK_RightOption, option | 0x40), up]) == .chosen(defaults.talk))
+        // On the way to a combination, and after it, the left key is fine.
+        let both = event(.flagsChanged, kVK_Shift, option | shift)
+        #expect(last([left, both, up]) == .nothing)
+        #expect(last([left, both, event(.keyDown, kVK_Space, option | shift)]) == .chosen(defaults.shortcut))
+        #expect(last([left, both, event(.keyDown, kVK_Space, option | shift), up]) == .nothing)
+        #expect(last([event(.keyDown, kVK_Escape, 0)]) == .cancelled)
     }
 
     @Test func oneKeyOnTheRightCanBeChosen() {

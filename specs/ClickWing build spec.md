@@ -650,6 +650,7 @@ Every ClickWing screen uses the ReplaceKit App Design System. ClickWing's part o
 - The menu bar icon has five states: idle, listening, working, waiting for you, paused.
 - The menu holds the mode switch (Dry-run or Background), engine and model, Stop, Allowed apps, Settings, Set up ClickWing and Quit.
 - The request panel opens on a configurable shortcut (default: Option + Shift + Space). It is a non-activating panel, so the target app keeps focus.
+- While it is empty it says how to speak and gives examples. Every shortcut is written in words, and one press brings back its default.
 - The panel shows the text field, the live transcript, the engine in use, one line per action ("Reading Mail", "Clicked Reply") and the final answer. Beside the answer it always names the model that actually answered, as the reply gives it, not the model asked for.
 
 ### Working indicator

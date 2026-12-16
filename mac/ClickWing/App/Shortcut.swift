@@ -7,7 +7,7 @@ struct Shortcut: Equatable {
     var modifiers: UInt32
 
     private static let marks: [(NSEvent.ModifierFlags, Int, String)] = [
-        (.control, controlKey, "⌃"), (.option, optionKey, "⌥"), (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘"),
+        (.control, controlKey, "Control"), (.option, optionKey, "Option"), (.shift, shiftKey, "Shift"), (.command, cmdKey, "Command"),
     ]
 
     /// Stops a turn without the event tap. Fixed: it has to be the same when it is needed.
@@ -44,15 +44,16 @@ struct Shortcut: Equatable {
     /// The modifiers that are down while it is held.
     var held: UInt32 { isAlone ? Self.alone[key]?.carbon ?? 0 : modifiers }
 
+    /// In words: not everyone knows the signs for the keys.
     var label: String {
         if isAlone, let name = Self.alone[key]?.name { return name }
-        return Self.marks.filter { modifiers & UInt32($0.1) != 0 }.map(\.2).joined(separator: " ") + " " + keyName
+        return (Self.marks.filter { modifiers & UInt32($0.1) != 0 }.map(\.2) + [keyName]).joined(separator: " + ")
     }
 
     private var keyName: String {
         let named = [
-            kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Escape: "Esc", kVK_Delete: "⌫",
-            kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
+            kVK_Space: "Space", kVK_Return: "Return", kVK_Tab: "Tab", kVK_Escape: "Escape", kVK_Delete: "Delete",
+            kVK_LeftArrow: "Left Arrow", kVK_RightArrow: "Right Arrow", kVK_UpArrow: "Up Arrow", kVK_DownArrow: "Down Arrow",
         ]
         if let name = named[Int(key)] { return name }
         // The letter this key types on the keyboard in use.
@@ -68,6 +69,37 @@ struct Shortcut: Equatable {
         }
         let name = String(utf16CodeUnits: text, count: length).uppercased()
         return status == noErr && !name.trimmingCharacters(in: .controlCharacters).isEmpty ? name : "Key \(key)"
+    }
+}
+
+/// Finds the shortcut a person presses after Change.
+struct ShortcutChoice {
+    enum Heard: Equatable { case nothing, cancelled, chosen(Shortcut), onTheLeft }
+
+    /// One modifier key on the right will do.
+    let canBeAlone: Bool
+    private var alone: Shortcut?
+    private var left = false
+
+    init(canBeAlone: Bool) { self.canBeAlone = canBeAlone }
+
+    /// A modifier key alone counts once it comes up again with nothing pressed in between.
+    mutating func hear(_ event: NSEvent) -> Heard {
+        guard event.type == .flagsChanged else {
+            (alone, left) = (nil, false)
+            if let new = Shortcut(event) { return .chosen(new) }
+            return event.keyCode == kVK_Escape ? .cancelled : .nothing
+        }
+        let down = event.modifierFlags.intersection([.option, .command, .control, .shift])
+        if down.isEmpty {
+            defer { (alone, left) = (nil, false) }
+            return alone.map(Heard.chosen) ?? (left ? .onTheLeft : .nothing)
+        }
+        guard canBeAlone else { return .nothing }
+        let wasUp = alone == nil && !left
+        alone = Shortcut(aloneIn: event)
+        left = wasUp && [kVK_Option, kVK_Command, kVK_Control].contains(Int(event.keyCode)) && down.rawValue.nonzeroBitCount == 1
+        return .nothing
     }
 }
 

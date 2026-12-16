@@ -23,7 +23,8 @@ struct Screenshots {
     }
 
     @Test func panel() async throws {
-        try await shoot("panel-1-empty", RequestView(model: model()))
+        let empty = Model(core: FakeCore(), access: Access(accessibility: true, microphone: .allowed, speech: .ready))
+        try await shoot("panel-1-empty", RequestView(model: empty))
 
         let working = model { $0.during = { Thread.sleep(forTimeInterval: 3) } }
         working.send("Open TextEdit and type hello")

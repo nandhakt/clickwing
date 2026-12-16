@@ -95,7 +95,7 @@ struct SettingsView: View {
             let summary = [s.engine.label, state].compactMap(\.self).joined(separator: ", ")
             return item(summary, "robot", RK.color.iconBlue, RK.color.iconBlueFill)
         case .shortcuts:
-            return item(s.shortcut.label, "keyboard", RK.color.iconCyan, RK.color.iconCyanFill, code: true)
+            return item(s.talk.label, "keyboard", RK.color.iconCyan, RK.color.iconCyanFill, code: true)
         case .allowed:
             return item(count(s.allowed), "check-square", RK.color.iconGreen, RK.color.iconGreenFill)
         case .protected:

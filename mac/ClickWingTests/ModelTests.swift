@@ -119,7 +119,7 @@ struct ModelTests {
     }
 
     @Test func aShortcutNeedsAModifierAndReadsAsItsKeys() {
-        #expect(defaultSettings().shortcut.label == "⌥ ⇧ Space")
+        #expect(defaultSettings().shortcut.label == "Option + Shift + Space")
         func press(_ flags: NSEvent.ModifierFlags) -> Shortcut? {
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
@@ -127,7 +127,7 @@ struct ModelTests {
                 .flatMap { Shortcut($0) }
         }
         #expect(press([]) == nil && press(.shift) == nil)
-        #expect(press([.command, .shift])?.label == "⇧ ⌘ ↩")
+        #expect(press([.command, .shift])?.label == "Shift + Command + Return")
     }
 
     @Test func anAppIsWhoItsSignatureSays() throws {

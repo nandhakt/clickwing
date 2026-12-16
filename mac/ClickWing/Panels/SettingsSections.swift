@@ -213,11 +213,11 @@ struct ShortcutsSection: View {
         Note("Keep these, or choose ones that you don't use for anything else.")
         ShortcutCard(
             model: model, title: "Open the request panel", help: "Works in every app.", shortcut: model.settings.shortcut,
-            other: (model.settings.talk, "It already is your shortcut for speaking."), isTaken: model.shortcutTaken
+            usual: defaultSettings().shortcut, other: (model.settings.talk, "It already is your shortcut for speaking."), isTaken: model.shortcutTaken
         ) { new in model.change { $0.shortcut = new } }
         ShortcutCard(
             model: model, title: "Hold to speak", help: "Let go to send. Press Escape to discard.", shortcut: model.settings.talk,
-            other: (model.settings.shortcut, "It already opens the request panel."), isTaken: model.talkTaken, canBeAlone: true
+            usual: defaultSettings().talk, other: (model.settings.shortcut, "It already opens the request panel."), isTaken: model.talkTaken, canBeAlone: true
         ) { new in model.change { $0.talk = new } }
         Card {
             HStack(spacing: RK.space.s12) {
@@ -256,6 +256,8 @@ struct ShortcutCard: View {
     let title: String
     let help: String
     let shortcut: Shortcut
+    /// The default. One press brings it back.
+    let usual: Shortcut
     /// ClickWing's other one, and why it cannot be chosen here.
     let other: (shortcut: Shortcut, why: String)
     let isTaken: Bool
@@ -291,13 +293,16 @@ struct ShortcutCard: View {
             } else if let clash = SystemShortcuts.clash(with: shortcut, on: onThisMac ?? SystemShortcuts.enabled()) {
                 Callout(kind: .notice, title: "macOS uses \(shortcut.label) too", text: Self.why(clash))
             }
+            if shortcut != usual, usual != other.shortcut {
+                Button("Use \(usual.label)") { choose(usual) }.buttonStyle(.rkSecondary)
+            }
         }
         .onDisappear(perform: stop)
     }
 
     private var prompt: String {
         canBeAlone
-            ? "Press the new keys, or only the Option, Command or Control key on the right." : "Press the new keys. Escape keeps the old ones."
+            ? "Press and let go of the Option key to the right of the space bar, or press other keys." : "Press the new keys. Escape keeps the old ones."
     }
 
     static func why(_ clash: SystemShortcuts.Clash) -> String {
@@ -310,26 +315,20 @@ struct ShortcutCard: View {
     private func listen() {
         refused = nil
         model.choosingShortcut = true
-        // A modifier key on the right counts once it comes up again with nothing pressed in between.
-        var alone: Shortcut?
+        var choice = ShortcutChoice(canBeAlone: canBeAlone)
         listener = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
-            if event.type == .flagsChanged {
-                if let chosen = alone, event.modifierFlags.isDisjoint(with: [.option, .command, .control, .shift]) {
-                    choose(chosen)
-                } else {
-                    alone = canBeAlone ? Shortcut(aloneIn: event) : nil
-                }
-                return event
+            switch choice.hear(event) {
+            case .nothing: break
+            case .cancelled: stop()
+            case .chosen(let new): choose(new)
+            case .onTheLeft: refused = Self.left
             }
-            alone = nil
-            if event.keyCode == kVK_Escape, Shortcut(event) == nil {
-                stop()
-            } else if let new = Shortcut(event) {
-                choose(new)
-            }
-            return nil
+            return event.type == .flagsChanged ? event : nil
         }
     }
+
+    static let left = "That key is on the left, where many other shortcuts need it. Press the one to the right of the space bar. "
+        + "If your keyboard has none there, press a combination, such as Control + Option + S."
 
     private func choose(_ new: Shortcut) {
         stop()
@@ -339,7 +338,7 @@ struct ShortcutCard: View {
 
     private func stop() {
         if let listener { NSEvent.removeMonitor(listener) }
-        if listener != nil { model.choosingShortcut = false }
+        if listener != nil { (model.choosingShortcut, refused) = (false, nil) }
         listener = nil
     }
 }

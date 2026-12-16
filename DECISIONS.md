@@ -414,3 +414,13 @@ The maintainer replaced D18's app list (Safari, Chrome) with one rule. The spec'
 - **`make bench` measures the core with the scripted shell,** whose answers come from small programs (`lsappinfo`, `open`, `TargetProbe`). In the app they are direct calls, so bench is the slower of the two. It times the overlay only up to the moment the shell has the news. It does not use an engine unless one is named.
 - **Not done here:** telling a browser's address bar from a field in a page (D25 left it for this milestone). "Press enter" is not a fast command, so the fast path does not need it, and it would loosen the gate. Return there still asks.
 - **Checks:** unit tests cover the grammar, the label rule, the choice of area, the gate on the fast path, a window read ahead that is used, too old, or of another app, and turns that end well with an engine that cannot run.
+
+## D31. Easier to use: the shortcuts and the empty panel (2026-12-16)
+
+After the maintainer's retest of D29, which was too hard to follow. The panel's shortcut had been changed and the one for speaking had not, and nothing on screen said why.
+
+- **The left Option, Command or Control key pressed alone was ignored in silence.** It now says which key is meant, and what to press on a keyboard that has none there.
+- **One press brings back a default:** "Use Right Option", shown only when another shortcut is set. Nobody has to find a key to get the usual one.
+- **Shortcuts are written in words,** "Option + Shift + Space", not with signs.
+- **An empty request panel says how to speak,** and gives three examples, two of which need no model.
+- **A test that failed once in many runs** (AT-16's, with the stand-in for Claude Code) was the stand-in's fault: a shell forgets an interrupt that arrives while it runs another program. It now has a trap for it.

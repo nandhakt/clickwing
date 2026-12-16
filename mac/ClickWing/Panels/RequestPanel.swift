@@ -63,6 +63,7 @@ struct RequestView: View {
             if let heard = model.hearing { HearingBlock(model: model, heard: heard) } else { entry }
             if let why = model.notHeard { NotHeardCallout(model: model, why: why, openSettings: openSettings) }
             if model.settingsRefused { RefusedCallout(model: model) }
+            if model.request.isEmpty, model.hearing == nil { HowTo(model: model) }
             if !model.request.isEmpty {
                 Rectangle().fill(RK.color.line).frame(height: RK.component.borderWidth)
                 TurnBlock(model: model)
@@ -115,6 +116,22 @@ struct RequestView: View {
         text = ""
     }
 
+}
+
+/// What to do with an empty panel.
+struct HowTo: View {
+    let model: Model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RK.space.s4) {
+            if model.access.cannotListen == nil {
+                Text("To speak: hold \(model.settings.talk.label), talk, and let go.")
+            }
+            Text("Try “Scroll down”, “Switch to Safari” or “Open TextEdit and type hello”.")
+        }
+        .type(RK.type.label).foregroundStyle(RK.color.inkMuted)
+        .fixedSize(horizontal: false, vertical: true)
+    }
 }
 
 /// What push-to-talk hears, in the place of the text field.

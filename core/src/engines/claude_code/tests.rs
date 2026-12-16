@@ -172,7 +172,11 @@ fn the_prompt_is_under_600_tokens() {
 #[test]
 fn at16_a_limit_interrupts_claude_code_and_stops_it_if_it_goes_on() {
     // The stub lists its tools and never finishes. One ends when interrupted, one ignores it.
-    for (name, trap) in [("ends", ""), ("goes-on", "trap '' INT\n")] {
+    // Without a trap a shell forgets an interrupt that comes while it runs `ls` or `cat`.
+    for (name, trap) in [
+        ("ends", "trap 'exit 130' INT\n"),
+        ("goes-on", "trap '' INT\n"),
+    ] {
         let d = dir(name);
         let claude = stub(&d, "2.1.346", true);
         let script = fs::read_to_string(&claude).unwrap();
