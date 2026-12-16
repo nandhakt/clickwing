@@ -280,7 +280,7 @@ fn a_hung_driver_is_killed_with_its_children_and_never_retried() {
     // Starts a child, as the real driver starts its helper, then hangs.
     fs::write(
         &stub,
-        "#!/bin/sh\necho call >> \"$0.calls\"\n/bin/sleep 30 &\necho $! > \"$0.child\"\nwait\n",
+        "#!/bin/sh\n[ \"$1\" = warm ] && exit\necho call >> \"$0.calls\"\n/bin/sleep 30 &\necho $! > \"$0.child\"\nwait\n",
     )
     .unwrap();
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
@@ -293,8 +293,9 @@ fn a_hung_driver_is_killed_with_its_children_and_never_retried() {
         stop: Arc::default(),
         hands: Arc::default(),
     };
+    // macOS checks a new program when it first runs, which can take seconds.
+    Command::new(&stub).arg("warm").status().unwrap();
     let started = Instant::now();
-    // Time enough for a busy Mac to start a new script, which must get as far as its child.
     let r = d.run_once(&["click", "@s1:e1"], None, Duration::from_secs(3));
     assert!(started.elapsed() < Duration::from_secs(6));
     let Err((DriverError::Failed { code, message }, false)) = r else {
