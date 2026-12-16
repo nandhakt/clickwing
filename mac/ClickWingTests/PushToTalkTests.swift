@@ -137,12 +137,63 @@ struct PushToTalkTests {
             let (why, mouth) = try await note(access)
             #expect(why.contains("Privacy") && mouth.opened == 0, "\(why)")
         }
-        #expect(try await note(ready).0.contains("heard nothing"))
+        let quiet = Model(core: FakeCore(), access: ready)
+        let listening = PushToTalk(model: quiet, open: Mouth().open)
+        listening.press()
+        try await wait("the microphone") { quiet.microphoneOpen }
+        listening.release()
+        try await wait("the note") { quiet.notHeard?.contains("heard no words") == true }
         let broken = Mouth()
         broken.fails = true
         #expect(try await note(ready, broken).0.contains("no microphone"))
         let (why, mouth) = try await note(ready, limit: .milliseconds(50), release: false)
         #expect(why.contains("a minute") && mouth.cancelled == 1 && mouth.finished == 0)
+    }
+
+    /// A microphone that is slow to open, as Bluetooth ones are: nothing was heard of what was said before.
+    @Test func lettingGoBeforeSpeakNowSaysSo() async throws {
+        let model = Model(core: FakeCore(), access: ready)
+        let talk = PushToTalk(model: model) { _ in
+            try await Task.sleep(for: .milliseconds(100))
+            return .init(finish: { "" }, cancel: {})
+        }
+        talk.press()
+        talk.release()
+        try await wait("the note") { model.notHeard != nil && model.hearing == nil }
+        #expect(model.notHeard?.contains("Speak now") == true)
+    }
+
+    /// What a microphone gives, in its own format, arrives in the speech model's.
+    @Test(arguments: [(16000.0, AVAudioCommonFormat.pcmFormatInt16, 1), (44100, .pcmFormatFloat32, 1), (48000, .pcmFormatFloat32, 2)] as [(Double, AVAudioCommonFormat, UInt32)])
+    func theMicrophonesSoundIsConverted(rate: Double, kind: AVAudioCommonFormat, channels: UInt32) throws {
+        let own = try #require(AVAudioFormat(commonFormat: kind, sampleRate: rate, channels: channels, interleaved: true))
+        let wanted = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true))
+        // A tenth of a second of a tone at half volume.
+        let frames = Int(rate / 10)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: own, frameCapacity: UInt32(frames)))
+        buffer.frameLength = UInt32(frames)
+        for i in 0..<frames {
+            let wave = sin(Double(i) / rate * 440 * 2 * .pi) / 2
+            for c in 0..<Int(channels) {
+                buffer.floatChannelData?[0][i * Int(channels) + c] = Float(wave)
+                buffer.int16ChannelData?[0][i * Int(channels) + c] = Int16(wave * 32767)
+            }
+        }
+        let list = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)[0]
+        let data = try CMBlockBuffer(length: Int(list.mDataByteSize))
+        try data.replaceDataBytes(with: UnsafeRawBufferPointer(start: list.mData, count: Int(list.mDataByteSize)))
+        let sample = try CMSampleBuffer(
+            dataBuffer: data, formatDescription: own.formatDescription, numSamples: frames,
+            sampleTimings: [.init(duration: CMTime(value: 1, timescale: Int32(rate)), presentationTimeStamp: .zero, decodeTimeStamp: .invalid)],
+            sampleSizes: [Int(own.streamDescription.pointee.mBytesPerFrame)])
+        let converter = Dictation.Converter(to: wanted)
+        // The converter keeps the last few milliseconds until more comes, and loses none.
+        let parts = (0..<10).compactMap { _ in Dictation.sound(sample).flatMap(converter.convert) }
+        let total = parts.map { Int($0.frameLength) }.reduce(0, +)
+        #expect(parts.allSatisfy { $0.format == wanted } && (15800...16000).contains(total), "\(total)")
+        let sound = try #require(parts.last)
+        let loudest = (0..<Int(sound.frameLength)).map { abs(Int(sound.int16ChannelData![0][$0])) }.max() ?? 0
+        #expect((14000...18500).contains(loudest), "\(loudest)")
     }
 
     /// Apple's model, on sound that the Mac speaks into memory. No microphone, and no file.
@@ -154,7 +205,7 @@ struct PushToTalkTests {
         let voice = AVSpeechSynthesizer()
         let sentence = AVSpeechUtterance(string: "Open the calendar and show me next week")
         sentence.voice = AVSpeechSynthesisVoice(language: "en-US")
-        nonisolated(unsafe) var converter: Dictation.Converter?
+        let converter = Dictation.Converter(to: writing.format)
         await withCheckedContinuation { done in
             nonisolated(unsafe) var over = false
             voice.write(sentence) { @Sendable buffer in
@@ -163,8 +214,7 @@ struct PushToTalkTests {
                     over = true
                     return done.resume()
                 }
-                converter = converter ?? Dictation.Converter(from: sound.format, to: writing.format)
-                if let sound = converter?.convert(sound) { writing.add(AnalyzerInput(buffer: sound)) }
+                if let sound = converter.convert(sound) { writing.add(AnalyzerInput(buffer: sound)) }
             }
         }
         withExtendedLifetime(voice) {}

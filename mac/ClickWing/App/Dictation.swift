@@ -6,12 +6,13 @@ import Synchronization
 /// nothing is sent (spec: Speech).
 enum Dictation {
     enum Failed: LocalizedError {
-        case noModel, noMicrophone, stuck
+        case noModel, noMicrophone, noSound, stuck
 
         var errorDescription: String? {
             switch self {
             case .noModel: "The speech model is not on this Mac. Download it in Settings, under Privacy."
             case .noMicrophone: "This Mac has no microphone that ClickWing can use."
+            case .noSound: "The microphone gave no sound. Check which one is chosen in System Settings, under Sound."
             case .stuck: "The speech model did not answer. Try again."
             }
         }
@@ -29,8 +30,10 @@ enum Dictation {
         let microphone = try Microphone(format: writing.format) { writing.add($0) }
         do {
             try await writing.start()
+            try await writing.waitForSound()
         } catch {
             microphone.close()
+            await writing.cancel()
             throw error
         }
         return PushToTalk.Ear(
@@ -84,6 +87,12 @@ enum Dictation {
             input.yield(sound)
         }
 
+        /// A Bluetooth microphone takes a second or two to open.
+        func waitForSound() async throws {
+            for _ in 0..<250 where !gotSound.load(ordering: .relaxed) { try await Task.sleep(for: .milliseconds(20)) }
+            if !gotSound.load(ordering: .relaxed) { throw Failed.noSound }
+        }
+
         func finish() async throws -> String {
             // Without any sound, as after a tap on the keys, the analyzer would never finish.
             guard gotSound.load(ordering: .relaxed) else {
@@ -109,45 +118,61 @@ enum Dictation {
         }
     }
 
-    /// The microphone, open from `init` to `close`.
-    final class Microphone: @unchecked Sendable {
-        private let engine = AVAudioEngine()
+    /// The microphone, open from `init` to `close`. Not AVAudioEngine: that one goes silent when a
+    /// Bluetooth microphone changes its rate on being opened.
+    final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+        private let session = AVCaptureSession()
+        private let converter: Converter
+        private let each: @Sendable (AnalyzerInput) -> Void
 
         init(format: AVAudioFormat, each: @escaping @Sendable (AnalyzerInput) -> Void) throws {
-            let own = engine.inputNode.outputFormat(forBus: 0)
-            // Without a microphone the rate is zero, and a tap on it would end the app.
-            guard own.sampleRate > 0, own.channelCount > 0, let converter = Converter(from: own, to: format)
-            else { throw Failed.noMicrophone }
-            engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: own) { buffer, _ in
-                if let sound = converter.convert(buffer) { each(AnalyzerInput(buffer: sound)) }
-            }
-            engine.prepare()
-            do { try engine.start() } catch {
-                close()
-                throw error
-            }
+            (converter, self.each) = (Converter(to: format), each)
+            super.init()
+            let output = AVCaptureAudioDataOutput()
+            output.setSampleBufferDelegate(self, queue: DispatchQueue(label: "ClickWing microphone"))
+            guard let device = AVCaptureDevice.default(for: .audio) else { throw Failed.noMicrophone }
+            let input = try AVCaptureDeviceInput(device: device)
+            guard session.canAddInput(input), session.canAddOutput(output) else { throw Failed.noMicrophone }
+            session.addInput(input)
+            session.addOutput(output)
+            session.startRunning()
         }
 
-        func close() {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+        func close() { session.stopRunning() }
+
+        func captureOutput(_: AVCaptureOutput, didOutput sample: CMSampleBuffer, from _: AVCaptureConnection) {
+            if let sound = Dictation.sound(sample).flatMap(converter.convert) { each(AnalyzerInput(buffer: sound)) }
         }
     }
 
-    /// Sound in the form the speech model takes. Used by one thread at a time.
-    final class Converter: @unchecked Sendable {
-        private let converter: AVAudioConverter
+    /// A microphone's sound, in its own format.
+    static func sound(_ sample: CMSampleBuffer) -> AVAudioPCMBuffer? {
+        let frames = AVAudioFrameCount(CMSampleBufferGetNumSamples(sample))
+        guard frames > 0, let kind = sample.formatDescription,
+            let sound = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(cmAudioFormatDescription: kind), frameCapacity: frames)
+        else { return nil }
+        sound.frameLength = frames
+        let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
+            sample, at: 0, frameCount: Int32(frames), into: sound.mutableAudioBufferList)
+        return status == noErr ? sound : nil
+    }
 
-        init?(from: AVAudioFormat, to: AVAudioFormat) {
-            guard let converter = AVAudioConverter(from: from, to: to) else { return nil }
-            converter.primeMethod = .none
-            self.converter = converter
-        }
+    /// Sound in the form the speech model takes, whatever it comes in. Used by one thread at a time.
+    final class Converter: @unchecked Sendable {
+        private let format: AVAudioFormat
+        private var converter: AVAudioConverter?
+
+        init(to format: AVAudioFormat) { self.format = format }
 
         func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-            let ratio = converter.outputFormat.sampleRate / converter.inputFormat.sampleRate
-            let room = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 16
-            guard let out = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: room) else { return nil }
+            if buffer.format == format { return buffer }
+            // Another one when the microphone changes its format.
+            if converter?.inputFormat != buffer.format {
+                converter = AVAudioConverter(from: buffer.format, to: format)
+                converter?.primeMethod = .none
+            }
+            let room = AVAudioFrameCount((Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate).rounded(.up)) + 16
+            guard let converter, let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: room) else { return nil }
             nonisolated(unsafe) var next: AVAudioPCMBuffer? = buffer
             let status = converter.convert(to: out, error: nil) { _, status in
                 defer { next = nil }

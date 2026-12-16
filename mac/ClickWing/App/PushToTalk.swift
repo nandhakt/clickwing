@@ -21,6 +21,8 @@ final class PushToTalk {
     private let limit: Duration
     private var end: AsyncStream<End>.Continuation?
     private var discarded = false
+    /// The keys came up before the microphone was open.
+    private var early = false
     /// Listening begins, with true, or has ended. Escape is ClickWing's for just as long.
     var changed: (Bool) -> Void = { _ in }
 
@@ -33,7 +35,7 @@ final class PushToTalk {
         model.access.refresh()
         if let why = model.access.cannotListen { return model.didNotHear(why) }
         let (ends, end) = AsyncStream<End>.makeStream()
-        (self.end, discarded) = (end, false)
+        (self.end, discarded, early) = (end, false, false)
         model.hears("")
         changed(true)
         Task {
@@ -44,7 +46,11 @@ final class PushToTalk {
         }
     }
 
-    func release() { end?.yield(.released) }
+    func release() {
+        guard let end else { return }
+        early = !model.microphoneOpen
+        end.yield(.released)
+    }
 
     /// Also after the release, for as long as the request has not been sent.
     func discard() {
@@ -95,7 +101,10 @@ final class PushToTalk {
         if Self.isStop(text) {
             model.stop(.voice)
         } else if text.isEmpty {
-            model.didNotHear("ClickWing heard nothing. Hold \(model.settings.talk.label) while you speak.")
+            model.didNotHear(
+                early
+                    ? "The microphone was not open yet. Hold \(model.settings.talk.label), wait for “Speak now”, and then speak."
+                    : "ClickWing heard no words. Hold \(model.settings.talk.label) while you speak.")
         } else if model.working {
             model.didNotHear("That was not sent, because a request is still running. Say “stop” to end it.")
         } else {

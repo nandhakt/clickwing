@@ -330,7 +330,7 @@ ClickWing takes requests by keyboard or push-to-talk, reads apps as text first, 
 ### Speech
 
 - Engine: Apple `SpeechAnalyzer` with a `SpeechTranscriber` module, on the Mac. The language model is fetched through `AssetInventory` during onboarding.
-- Audio comes from an `AVAudioEngine` input tap. Buffers are never written to disk and never sent to a provider in 1.0.
+- Audio comes from an `AVCaptureSession`, from the microphone that is chosen in System Settings. The panel says "Speak now" once sound arrives, which takes a Bluetooth microphone a second or two. Buffers are never written to disk and never sent to a provider in 1.0.
 - Push-to-talk: hold the shortcut to speak, release to send, Escape to discard. Partial results show live in the panel, which opens without taking the keyboard. The microphone is open only while the shortcut is held, and for a tenth of a second after it, so that the last word is whole.
 - The shortcut is a system-registered hotkey, as the panel's is. If it is held for 60 seconds, listening ends and nothing is sent: a release that macOS did not report must not leave the microphone open.
 - The words "stop" and "cancel", spoken alone while the key is held, abort the current turn without reaching a model. While a turn runs they act as soon as they are heard, before the release. With no turn running they do nothing. Anything else said during a turn is not sent, and the panel says so.

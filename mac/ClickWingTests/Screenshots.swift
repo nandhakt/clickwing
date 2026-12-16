@@ -74,7 +74,7 @@ struct Screenshots {
         busy.progress("Reading Notes")
         try await hearing("11-listening-during-a-turn", "", busy)
         let silent = Model(core: FakeCore(), access: Access(accessibility: true, microphone: .allowed, speech: .ready))
-        silent.didNotHear("ClickWing heard nothing. Hold \(silent.settings.talk.label) while you speak.")
+        silent.didNotHear("ClickWing heard no words. Hold \(silent.settings.talk.label) while you speak.")
         try await shoot("panel-12-heard-nothing", RequestView(model: silent))
         let unasked = model()
         unasked.didNotHear(unasked.access.cannotListen ?? "")
